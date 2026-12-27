@@ -23,15 +23,85 @@ struct Root: View {
     @EnvironmentObject private var store: Store
     @State private var tab = UserDefaults.standard.integer(forKey: "tab")
 
+    @State private var opened: Set<Int> = []
+    @State private var typing = false
+
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("Today", systemImage: "battery.75percent", value: 0) { TodayView() }
-            Tab("To-Do", systemImage: "checklist", value: 1) { TodoView() }
-            Tab("Week", systemImage: "calendar", value: 2) { WeekView() }
-            Tab("Better", systemImage: "mountain.2", value: 3) { BetterView() }
-            Tab("Progress", systemImage: "chart.bar", value: 4) { ProgressTab() }
+        ZStack {
+            Backdrop()
+            // A tab is made on its first visit and then kept, so it stays where you left it
+            ForEach(TabBar.items.indices, id: \.self) { i in
+                if i == tab || opened.contains(i) {
+                    screen(i)
+                        .opacity(i == tab ? 1 : 0)
+                        .allowsHitTesting(i == tab)
+                        .accessibilityHidden(i != tab)
+                }
+            }
         }
+        .animation(.smooth(duration: 0.25), value: tab)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !typing { TabBar(tab: $tab).transition(.opacity) }
+        }
+        .onChange(of: tab, initial: true) { _, now in
+            opened.insert(now)
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = true } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
         .tint(energyColor(Double(store.data.energy)))
+    }
+
+    @ViewBuilder private func screen(_ i: Int) -> some View {
+        switch i {
+        case 0: TodayView()
+        case 1: TodoView()
+        case 2: WeekView()
+        case 3: BetterView()
+        case 4: ProgressTab(active: tab == 4)
+        default: XPTab(active: tab == 5)
+        }
+    }
+}
+
+/// Six tabs in one row. The system's bar hides everything after the fourth behind "More" once there are six.
+struct TabBar: View {
+    @EnvironmentObject private var store: Store
+    @Binding var tab: Int
+    @Namespace private var space
+    static let items = [("Today", "battery.75percent"), ("To-Do", "checklist"), ("Week", "calendar"),
+                        ("Better", "mountain.2"), ("Progress", "chart.bar"), ("XP", "trophy")]
+
+    var body: some View {
+        let color = energyColor(Double(store.data.energy))
+        HStack(spacing: 0) {
+            ForEach(Self.items.indices, id: \.self) { i in
+                let (name, icon) = Self.items[i]
+                Button {
+                    guard tab != i else { return }
+                    Feel.pick(store.data)
+                    tab = i
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: icon).symbolVariant(tab == i ? .fill : .none).font(.system(size: 18, weight: .medium)).frame(height: 22)
+                        Text(name).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(tab == i ? color : .white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background { if tab == i { Capsule().fill(.white.opacity(0.14)).matchedGeometryEffect(id: "picked", in: space) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(tab == i ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .animation(.smooth(duration: 0.3), value: tab)
     }
 }
 
@@ -82,7 +152,6 @@ struct Screen<Content: View>: View {
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background { Backdrop() }
     }
 }
 
@@ -186,7 +255,7 @@ struct SettingsView: View {
                             get: { store.data.restDays.contains(d) },
                             set: { on in if on { store.data.restDays.insert(d) } else if store.data.restDays.count > 1 { store.data.restDays.remove(d) } }))
                     }
-                } header: { Text("Rest days") } footer: { Text("Stretching and an easy walk only. Keep at least one, two is better: muscles grow while you rest.") }
+                } header: { Text("Rest days") } footer: { Text("Stretching and an easy walk, or a shorter home workout when your battery is at 95% or more. Keep at least one, two is better: muscles grow while you rest.") }
                 Section {
                     Stepper("Heaviest dumbbell: \(store.data.maxWeight) lb", value: $store.data.maxWeight, in: 1...25)
                 } footer: { Text("The trainer never picks more than this.") }

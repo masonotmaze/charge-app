@@ -97,6 +97,8 @@ struct SavedData: Codable {
     var outside: [OutsideLog] = []
     var levels: [String: Int] = [:]
     var xp = 0
+    /// Optional, so data saved before this existed still opens
+    var xpByDay: [Int: Int]? = nil
     var restDays: Set<Int> = [1, 4]
     var maxWeight = 10
     var sound = true
@@ -118,6 +120,8 @@ struct Block: Identifiable, Equatable {
 }
 
 enum Plan {
+    /// From here up it's a full day: the home workout and a walk, on rest days too
+    static let fullDay = 95
     /// Minutes at 15%, 59% and 100%. Everything in between slides smoothly.
     private static func slide(_ e: Int, _ low: Double, _ mid: Double, _ high: Double) -> Int {
         let x = Double(min(100, max(15, e)))
@@ -126,13 +130,16 @@ enum Plan {
     }
     static func read(_ e: Int) -> Int { slide(e, 5, 20, 30) }
     static func study(_ e: Int) -> Int { slide(e, 5, 20, 35) }
-    static func workout(_ e: Int, rest: Bool = false) -> Int { rest ? min(8, slide(e, 3, 5, 8)) : slide(e, 5, 10, 35) }
+    static func workout(_ e: Int, rest: Bool = false) -> Int {
+        if rest, e >= fullDay { return 20 }
+        return rest ? min(8, slide(e, 3, 5, 8)) : slide(e, 5, 10, 35)
+    }
     static func outside(_ e: Int) -> Int { slide(e, 0, 10, 20) }
     /// Room left for to-dos on top of the blocks
     static func todoRoom(_ e: Int) -> Int { slide(e, 10, 45, 90) }
 
     static func outsideKind(energy: Int, day: Int, rest: Bool) -> String {
-        if rest || energy < 45 { return "Walk" }
+        if rest || energy < 45 || energy >= fullDay { return "Walk" }
         return day % 2 == 0 ? "Basketball" : "Run"
     }
 
@@ -151,7 +158,13 @@ enum Plan {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var data: SavedData { didSet { save() } }
+    @Published var data: SavedData {
+        didSet {
+            let gained = data.xp - oldValue.xp
+            if gained != 0 { data.xpByDay = (data.xpByDay ?? [:]).merging([today: gained], uniquingKeysWith: +) }
+            save()
+        }
+    }
     @Published var today = Day.today
     let demo: Bool
     private let file: URL
@@ -196,8 +209,10 @@ final class Store: ObservableObject {
 
     func setEnergy(_ e: Int) {
         guard e != data.energy || data.energyByDay[today] == nil else { return }
-        data.energy = e
-        data.energyByDay[today] = e
+        var d = data
+        d.energy = e
+        d.energyByDay[today] = e
+        data = d
     }
 
     var isRestDay: Bool { data.restDays.contains(Day.weekday(today)) }
@@ -375,6 +390,7 @@ final class Store: ObservableObject {
             if i < 9 { d.finished[t - i] = ["read", "workout"] }
         }
         d.xp = 640
+        d.xpByDay = [t: 45]
         d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),

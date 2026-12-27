@@ -356,21 +356,14 @@ struct GoalEditor: View {
 // MARK: - Progress
 
 struct ProgressTab: View {
+    var active: Bool
     @EnvironmentObject private var store: Store
     @State private var grown = false
     @State private var touched: Date?
     private var days: [Int] { Array((store.today - 13)...store.today) }
 
     var body: some View {
-        let color = energyColor(Double(store.data.energy))
-        let level = store.level
         Screen(title: "Progress") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Level \(level.number)").font(.display(72, .medium)).contentTransition(.numericText())
-                Meter(part: grown ? Double(level.into) / Double(level.size) : 0, color: color, height: 16)
-                Text("\(level.size - level.into) XP to level \(level.number + 1). Finish your whole day for 50 extra, at any battery level.")
-                    .font(.footnote).foregroundStyle(.white.opacity(0.8))
-            }
             VStack(alignment: .leading, spacing: 12) {
                 fact("Streak", store.streak == 1 ? "1 day" : "\(store.streak) days")
                 Hairline()
@@ -422,14 +415,112 @@ struct ProgressTab: View {
             }
             .panel()
         }
-        .onAppear { withAnimation(.spring(duration: 0.8)) { grown = true } }
-        .onDisappear { grown = false }
+        .onChange(of: active, initial: true) { _, on in
+            if on { withAnimation(.smooth(duration: 0.8)) { grown = true } } else { grown = false }
+        }
     }
     private func fact(_ name: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(name)
             Spacer()
             Text(value).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit())
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - XP
+
+struct XPTab: View {
+    var active: Bool
+    @EnvironmentObject private var store: Store
+    @State private var grown = false
+    /// The climb: a new name at each of these levels
+    private static let ranks = [(1, "Trailhead"), (3, "Foothills"), (6, "Treeline"), (10, "Ridge"), (15, "High camp"), (20, "Summit")]
+
+    private struct Way: Identifiable { var id: String; var name: String; var worth: String; var done: Bool }
+    /// What still earns XP today, with the same amounts the app really gives
+    private var ways: [Way] {
+        var list = store.blocks.map { b in
+            Way(id: b.id, name: b.title, worth: b.kind == .workout ? "6 a set" : "2 a minute", done: store.isDone(b))
+        }
+        let tasks = store.todos(on: store.today), habits = store.data.habits
+        if !tasks.isEmpty {
+            let done = tasks.filter { $0.doneOn != nil }.count
+            list.append(Way(id: "tasks", name: "To-dos, \(done) of \(tasks.count)", worth: "10 each", done: done == tasks.count))
+        }
+        if !habits.isEmpty {
+            let done = habits.filter { $0.days.contains(store.today) }.count
+            list.append(Way(id: "habits", name: "Habits, \(done) of \(habits.count)", worth: "5 each", done: done == habits.count))
+        }
+        list.append(Way(id: "journal", name: "Journal", worth: "10", done: store.data.journal.contains { $0.day == store.today }))
+        list.append(Way(id: "bonus", name: "Finish your day's plan", worth: "50", done: store.data.bonusDays.contains(store.today)))
+        return list
+    }
+
+    var body: some View {
+        let color = energyColor(Double(store.data.energy))
+        let level = store.level
+        let rank = Self.ranks.last { $0.0 <= level.number }?.1 ?? ""
+        Screen(title: "XP") {
+            ZStack {
+                Circle().stroke(.white.opacity(0.16), lineWidth: 16)
+                Circle().trim(from: 0, to: grown ? max(0.004, Double(level.into) / Double(level.size)) : 0.004)
+                    .stroke(color, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.smooth(duration: 0.9), value: level.into)
+                VStack(spacing: 0) {
+                    Text("Level").font(.headline).foregroundStyle(Ink.soft)
+                    Text(verbatim: "\(level.number)").font(.display(104, .medium).monospacedDigit()).foregroundStyle(color)
+                        .contentTransition(.numericText(value: Double(level.number)))
+                        .animation(.smooth(duration: 0.5), value: level.number)
+                    Text(rank).font(.title3.weight(.medium))
+                }
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+            }
+            .frame(width: 244, height: 244)
+            .padding(8)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+
+            VStack(alignment: .leading, spacing: 12) {
+                fact("To level \(level.number + 1)", "\(level.size - level.into) XP")
+                Hairline()
+                fact("Earned today", "\(max(0, store.data.xpByDay?[store.today] ?? 0)) XP")
+                Hairline()
+                fact("All time", "\(store.data.xp) XP")
+                if let next = Self.ranks.first(where: { $0.0 > level.number }) {
+                    Hairline()
+                    fact("Next stop, \(next.1)", "Level \(next.0)")
+                }
+            }
+            .panel()
+
+            VStack(alignment: .leading, spacing: 12) {
+                Heading(text: "Earn XP today")
+                ForEach(ways) { w in
+                    Hairline()
+                    HStack(spacing: 12) {
+                        Check(on: w.done, color: color)
+                        Text(w.name).opacity(w.done ? 0.6 : 1)
+                        Spacer(minLength: 10)
+                        Text(w.worth).font(.system(.body, weight: .semibold).width(.condensed).monospacedDigit()).foregroundStyle(w.done ? Ink.soft : color)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(w.name), \(w.worth) XP" + (w.done ? ", done" : ""))
+                }
+            }
+            .panel()
+        }
+        .onChange(of: active, initial: true) { _, on in
+            if on { withAnimation(.smooth(duration: 0.9)) { grown = true } } else { grown = false }
+        }
+    }
+    private func fact(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(name)
+            Spacer()
+            Text(value).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit()).contentTransition(.numericText())
         }
         .accessibilityElement(children: .combine)
     }

@@ -2,7 +2,8 @@ import SwiftUI
 
 struct TodayView: View {
     @EnvironmentObject private var store: Store
-    @StateObject private var motion = EnergyMotion(59)
+    /// Not observed here: only the number and the battery redraw on every frame
+    @State private var motion = EnergyMotion(59)
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var open: Block?
     @State private var settings = false
@@ -37,13 +38,13 @@ struct TodayView: View {
         store.blocks.reduce(0) { $0 + $1.minutes } + store.extras.reduce(0) { $0 + $1.minutes }
     }
     private var line: String {
-        if store.data.energyByDay[store.today] == nil { return "How much energy do you have today? Drag the line." }
+        if store.data.energyByDay[store.today] == nil { return "How much energy do you have today? Slide the battery." }
         return store.allDone ? "All done. The rest of the day is yours." : Plan.summary(store.data.energy)
     }
     private var moved: Int { store.data.todos.filter(store.wasMoved).count }
 
     var body: some View {
-        let color = energyColor(motion.shown)
+        let color = energyColor(Double(store.data.energy))
         Screen(title: nil) {
             HStack {
                 Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium))
@@ -57,18 +58,18 @@ struct TodayView: View {
             .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .lastTextBaseline, spacing: 4) {
-                    RollingNumber(value: motion.shown, size: 132)
-                    Text("%").font(.display(40, .medium)).padding(.bottom, 14).accessibilityHidden(true)
-                }
-                .foregroundStyle(color)
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+                RollingNumber(motion: motion, size: 132)
                 ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).id(line).transition(.blurReplace) }
                     .animation(.smooth(duration: 0.35), value: line)
             }
 
             VStack(spacing: 8) {
-                BatteryControl(motion: motion) { store.setEnergy(Int(motion.line.rounded())); Feel.tap(store.data) }
+                BatteryControl(motion: motion) {
+                    Feel.ready(store.data)
+                } done: {
+                    store.setEnergy(Int(motion.line.rounded()))
+                    Feel.tap(store.data)
+                }
                 HStack { Text("15%"); Spacer(); Text("100%") }
                     .font(.footnote).foregroundStyle(.white.opacity(0.75)).padding(.horizontal, 8)
             }
@@ -85,8 +86,7 @@ struct TodayView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(slot.entries) { entry in
                                     row(entry, color)
-                                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                                                removal: .move(edge: .trailing).combined(with: .opacity)))
+                                        .transition(.blurReplace)
                                 }
                             }
                         }
@@ -103,12 +103,12 @@ struct TodayView: View {
                 }
             }
             .panel()
-            .clipShape(.rect(cornerRadius: 24))
-            .animation(.spring(duration: 0.45, bounce: 0.18), value: store.data.energy)
+            .animation(.smooth(duration: 0.45), value: store.data.energy)
         }
         .onAppear {
             motion.calm = calm
-            motion.stepped = { e in store.setEnergy(e); Feel.step(store.data) }
+            motion.stepped = { e in Feel.step(e, store.data) }
+            motion.changed = { e in store.setEnergy(e) }
             motion.set(store.data.energy)
         }
         .onChange(of: calm) { _, now in motion.calm = now }
@@ -128,7 +128,7 @@ struct TodayView: View {
             case "drag":
                 // Shows the quick-drag motion for the build check
                 try? await Task.sleep(for: .seconds(3))
-                motion.set(18)
+                motion.move(to: 18)
             default: break
             }
         }

@@ -34,7 +34,8 @@ jobs:
           shot week -tab 2 -energy 45
           shot better -tab 3
           shot progress -tab 4
-          for e in pushup squat curl row split bridge; do shot move-$e -open workout -exercise $e; done
+          shot xp -tab 5
+          for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
           xcrun simctl ui "$ID" content_size accessibility-large
           shot big-text -energy 59

@@ -312,21 +312,10 @@ struct EventEditor: View {
         NavigationStack {
             Form {
                 Group {
-                    TextField("What's happening?", text: $event.title, prompt: Text("What's happening?").foregroundStyle(Ink.soft))
-                    DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
-                    Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
-                    if let start = event.start {
-                        DatePicker("Starts", selection: Binding(get: { Day.moment(event.day, start) }, set: { now in
-                            let length = max(15, (event.end ?? start + 60) - start), at = Day.minute(now)
-                            event.start = at
-                            event.end = min(24 * 60 - 1, at + length)
-                        }), displayedComponents: .hourAndMinute)
-                        DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
-                                   in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
-                    }
+                    EventFields(event: $event)
                     TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), prompt: Text("Notes").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(2...6)
                     if exists {
-                        Button("Delete", role: .destructive) { withAnimation { store.data.events?.removeAll { $0.id == event.id } }; dismiss() }
+                        Button("Delete", role: .destructive) { withAnimation { store.remove(event) }; dismiss() }
                     }
                 }
                 .listRowBackground(Color.white.opacity(0.12))
@@ -338,9 +327,7 @@ struct EventEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        var list = store.data.events ?? []
-                        if let i = list.firstIndex(where: { $0.id == event.id }) { list[i] = event } else { list.append(event) }
-                        withAnimation(.smooth(duration: 0.35)) { store.data.events = list }
+                        withAnimation(.smooth(duration: 0.35)) { store.put(event) }
                         Feel.success(store.data)
                         dismiss()
                     }
@@ -349,6 +336,25 @@ struct EventEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// What, which day and when
+struct EventFields: View {
+    @Binding var event: Event
+    var body: some View {
+        TextField("What's happening?", text: $event.title, prompt: Text("What's happening?").foregroundStyle(Ink.soft))
+        DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
+        Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
+        if let start = event.start {
+            DatePicker("Starts", selection: Binding(get: { Day.moment(event.day, start) }, set: { now in
+                let length = max(15, (event.end ?? start + 60) - start), at = Day.minute(now)
+                event.start = at
+                event.end = min(24 * 60 - 1, at + length)
+            }), displayedComponents: .hourAndMinute)
+            DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
+                       in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
+        }
     }
 }
 

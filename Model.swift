@@ -36,6 +36,11 @@ enum Day {
         Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date(day)) ?? date(day)
     }
     static func minute(_ d: Date) -> Int { Calendar.current.component(.hour, from: d) * 60 + Calendar.current.component(.minute, from: d) }
+    /// Minutes after midnight right now. The made-up data can hold the clock still.
+    static func now(_ date: Date = Date()) -> Int {
+        let held = UserDefaults.standard.bool(forKey: "demo") ? UserDefaults.standard.integer(forKey: "now") : 0
+        return held > 0 ? held : minute(date)
+    }
     static func clock(_ minutes: Int) -> String { moment(today, minutes).formatted(date: .omitted, time: .shortened) }
     /// Just the numbers, for the narrow column in Today
     static func dial(_ minutes: Int) -> String { String(format: "%d:%02d", (minutes / 60 + 11) % 12 + 1, minutes % 60) }
@@ -134,6 +139,10 @@ struct SavedData: Codable {
     var events: [Event]? = nil
     /// School days marked as a late start
     var lateDays: Set<Int>? = nil
+    /// The minute a day was caught up. What wasn't done by then starts from there.
+    var catchUp: [Int: Int]? = nil
+    /// The highest level so far, so losing and earning back a few XP isn't celebrated twice
+    var topLevel: Int? = nil
     var restDays: Set<Int> = [1, 4]
     var maxWeight = 10
     var sound = true
@@ -191,18 +200,33 @@ enum Plan {
 
 // MARK: - Store
 
+/// A line above the tabs that goes away by itself
+struct Notice: Identifiable {
+    var id = UUID()
+    var text: String
+    var undo: (@MainActor (Store) -> Void)?
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published var data: SavedData {
         didSet {
             let gained = data.xp - oldValue.xp
-            if gained != 0 { data.xpByDay = (data.xpByDay ?? [:]).merging([today: gained], uniquingKeysWith: +) }
+            if gained != 0 {
+                data.xpByDay = (data.xpByDay ?? [:]).merging([today: gained], uniquingKeysWith: +)
+                let top = max(data.topLevel ?? 1, Store.level(oldValue.xp).number), now = level.number
+                data.topLevel = max(top, now)
+                if now > top { leveled = now }
+            }
             save()
         }
     }
     @Published var today = Day.today
     /// From the iPhone's calendars, by day. Not part of the saved data.
     @Published var phoneEvents: [Int: [Event]] = [:]
+    @Published var notice: Notice?
+    /// A level that was just reached and not celebrated yet
+    @Published var leveled: Int?
     let demo: Bool
     private let file: URL
 
@@ -240,7 +264,9 @@ final class Store: ObservableObject {
         pending?.cancel()
         guard !demo, let raw = try? JSONEncoder().encode(data) else { return }
         try? raw.write(to: file, options: .atomic)
+        Reminders.update(data)
     }
+    func say(_ text: String, undo: (@MainActor (Store) -> Void)? = nil) { notice = Notice(text: text, undo: undo) }
 
     // MARK: Energy
 
@@ -336,7 +362,6 @@ final class Store: ObservableObject {
         }
         data = d
         Feel.tap(data)
-        Reminders.update(data)
     }
     func put(_ t: Todo) {
         if let i = data.todos.firstIndex(where: { $0.id == t.id }) {
@@ -344,9 +369,35 @@ final class Store: ObservableObject {
             if new.day != data.todos[i].day { new.pinned = new.day }
             data.todos[i] = new
         } else { data.todos.append(t) }
-        Reminders.update(data)
     }
-    func remove(_ t: Todo) { data.todos.removeAll { $0.id == t.id }; Reminders.update(data) }
+    func put(_ e: Event) {
+        var list = data.events ?? []
+        if let i = list.firstIndex(where: { $0.id == e.id }) { list[i] = e } else { list.append(e) }
+        data.events = list
+    }
+
+    // Everything deleted can come back, in its old place
+
+    func remove(_ t: Todo) {
+        guard let i = data.todos.firstIndex(where: { $0.id == t.id }) else { return }
+        let old = data.todos.remove(at: i)
+        say("Deleted \(old.title)") { $0.data.todos.insert(old, at: min(i, $0.data.todos.count)) }
+    }
+    func remove(_ h: Habit) {
+        guard let i = data.habits.firstIndex(where: { $0.id == h.id }) else { return }
+        let old = data.habits.remove(at: i)
+        say("Deleted \(old.title)") { $0.data.habits.insert(old, at: min(i, $0.data.habits.count)) }
+    }
+    func remove(_ g: Goal) {
+        guard let i = data.goals.firstIndex(where: { $0.id == g.id }) else { return }
+        let old = data.goals.remove(at: i)
+        say("Deleted \(old.title)") { $0.data.goals.insert(old, at: min(i, $0.data.goals.count)) }
+    }
+    func remove(_ e: Event) {
+        guard let old = data.events?.first(where: { $0.id == e.id }) else { return }
+        data.events?.removeAll { $0.id == e.id }
+        say("Deleted \(old.title)") { $0.put(old) }
+    }
     func move(_ id: UUID, to day: Int) {
         guard let i = data.todos.firstIndex(where: { $0.id == id }) else { return }
         var d = data
@@ -400,12 +451,15 @@ final class Store: ObservableObject {
         var moved: Bool
         var end = 0
     }
+    func isDone(_ p: Planned) -> Bool {
+        switch p.part { case .block(let b): return isDone(b); case .todo(let t): return t.doneOn != nil }
+    }
     /// The plan never runs later than this
     static let evening = 22 * 60
 
     /// Reading before school, moving after school, homework in the evening, and to-dos in what's left.
     /// A part that an event overlaps moves to an hour after that event. If it would end after ten in the evening,
-    /// it goes in the latest gap before the event, or before ten, instead. School, events and tasks with a set time never move.
+    /// it goes in the latest gap before the event, or before ten, instead. After catching up, what isn't done starts from then. School, events and tasks with a set time never move.
     var plan: [Planned] {
         var homes: [(home: Int, room: Int, parts: [Planned.Part])] = [(7 * 60 + 30, 30, []), (16 * 60, 60, []), (20 * 60, 120, [])]
         for b in blocks {
@@ -422,6 +476,7 @@ final class Store: ObservableObject {
         var taken = extras.compactMap { t in t.start.map { $0..<$0 + max(1, t.minutes) } }
         if school { taken.append(schoolStarts(today)..<School.ends) }
 
+        let caught = data.catchUp?[today] ?? 0
         var list: [Planned] = []
         for h in homes {
             var next = h.home
@@ -429,7 +484,8 @@ final class Store: ObservableObject {
                 let long: Int
                 // Short parts still get room for their name in the day view
                 switch part { case .block(let b): long = max(26, b.minutes); case .todo(let t): long = max(1, t.minutes) }
-                var at = next, before: Int?
+                let from = isDone(Planned(part: part, home: h.home, moved: false)) ? 0 : caught
+                var at = max(next, from), before: Int?
                 while true {
                     let span = at..<at + long
                     if let e = events.first(where: { $0.overlaps(span) }) {
@@ -441,7 +497,7 @@ final class Store: ObservableObject {
                 }
                 var start: Int? = at
                 if at + long > Self.evening {
-                    let first = school ? School.ends : 7 * 60 + 30
+                    let first = max(from, school ? School.ends : 7 * 60 + 30)
                     start = stride(from: min(before ?? Self.evening, Self.evening) - long, through: first, by: -5).first { s in !(events + taken).contains { $0.overlaps(s..<s + long) } }
                 }
                 let moved = start != next
@@ -453,40 +509,56 @@ final class Store: ObservableObject {
         return list
     }
 
+    /// Something in the plan went by without being done, and there's still evening left for it
+    func isBehind(at now: Int) -> Bool {
+        now < Self.evening - 15 && plan.contains { $0.start != nil && $0.end <= now && !isDone($0) }
+    }
+    /// Plans what's left from now on
+    func catchUp(at now: Int) { data.catchUp = [today: (now + 4) / 5 * 5] }
+
     func finish(_ kind: BlockKind, minutes: Int, xp: Int) {
         var d = data
         d.finished[today, default: []].insert(kind.rawValue)
         d.minutesByDay[today, default: 0] += minutes
         d.xp += xp
+        let name = blocks.first { $0.kind == kind }?.title ?? kind.rawValue.capitalized
         data = d
+        var line = "\(name) done, +\(xp) XP"
         // A low-energy day earns the same bonus as a full one.
         if !data.bonusDays.contains(today), blocks.allSatisfy(isDone) {
             data.bonusDays.insert(today)
             data.xp += 50
+            line = "Your whole plan is done, +\(xp + 50) XP"
         }
+        say(line)
         Feel.success(data)
     }
 
     // MARK: Level and streak
 
     /// Level 2 takes 100 XP, level 3 another 150, then 200, and so on.
-    var level: (number: Int, into: Int, size: Int) {
-        var n = 1, left = data.xp, size = 100
+    var level: (number: Int, into: Int, size: Int) { Self.level(data.xp) }
+    static func level(_ xp: Int) -> (number: Int, into: Int, size: Int) {
+        var n = 1, left = xp, size = 100
         while left >= size { left -= size; n += 1; size += 50 }
         return (n, left, size)
     }
     /// All the XP it takes to reach a level
     static func xpNeeded(for level: Int) -> Int { (level - 1) * 100 + 25 * (level - 1) * (level - 2) }
+    func wasActive(_ day: Int) -> Bool { !(data.finished[day]?.isEmpty ?? true) }
+    /// The days you did something. One missed day is skipped, two in a row end it. Today only counts once it's done.
     var streak: Int {
-        var d = today, n = 0
-        if data.finished[d]?.isEmpty ?? true { d -= 1 }
-        while !(data.finished[d]?.isEmpty ?? true) { n += 1; d -= 1 }
+        var d = wasActive(today) ? today : today - 1, n = 0
+        while wasActive(d) || wasActive(d - 1) {
+            if wasActive(d) { n += 1 }
+            d -= 1
+        }
         return n
     }
     var bestStreak: Int {
         var best = 0, run = 0, before = -1_000_000
         for d in data.finished.filter({ !$0.value.isEmpty }).keys.sorted() {
-            run = d - 1 == before ? run + 1 : 1
+            run = d - before <= 2 ? run + 1 : 1
             before = d
             best = max(best, run)
         }
@@ -520,7 +592,8 @@ final class Store: ObservableObject {
             d.minutesByDay[t - i] = [55, 80, 40, 25, 70, 95, 110, 50, 45, 75, 60, 85][i - 1]
             if i < 9 { d.finished[t - i] = ["read", "workout"] }
         }
-        d.xp = 640
+        let xp = UserDefaults.standard.integer(forKey: "xp")
+        d.xp = xp == 0 ? 640 : xp
         d.xpByDay = [t: 45]
         d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60, end: 18 * 60 + 30, notes: "Bring both shoes"), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
         d.restDays = [Day.weekday(t + 3)]
@@ -531,6 +604,8 @@ final class Store: ObservableObject {
         d.habits[0].days = Set((0...4).map { t - $0 })
         d.habits[1].days = [t - 1, t - 3]
         d.goals[0].now = 33
+        d.journal = [(9, 1, "Tired all day. Went to bed early."), (6, 3, "Helped my brother with his project."), (4, 2, "Quiet day."), (1, 4, "Made six free throws in a row.")]
+            .map { JournalEntry(day: t - $0.0, mood: $0.1, question: "What went well today?", text: $0.2) }
         return d
     }
 }
@@ -546,6 +621,25 @@ enum Reminders {
     static func turnOn() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
     }
+    struct Note: Equatable { var id: String, title: String, body: String, day: Int, minute: Int }
+
+    /// What is still to come after this moment, soonest first. An iPhone keeps 64 at most.
+    static func notes(_ data: SavedData, day: Int, minute: Int) -> [Note] {
+        var list: [Note] = []
+        for t in data.todos where t.doneOn == nil {
+            if let at = t.start { list.append(Note(id: t.id.uuidString, title: t.title, body: "Planned for now.", day: t.day, minute: at)) }
+            guard t.homework, let due = t.due else { continue }
+            // Added after 8 in the evening, it still gets one the next morning
+            let late = (day, minute) >= (due - 1, 20 * 60)
+            list.append(Note(id: t.id.uuidString + ".due", title: t.title, body: late ? "Due today." : "Due tomorrow.", day: late ? due : due - 1, minute: late ? 7 * 60 + 30 : 20 * 60))
+        }
+        for e in data.events ?? [] {
+            guard let at = e.start else { continue }
+            list.append(Note(id: e.id.uuidString, title: e.title, body: "Starts at \(Day.clock(at)).", day: e.day, minute: max(0, at - 10)))
+        }
+        return Array(list.filter { ($0.day, $0.minute) > (day, minute) }.sorted { ($0.day, $0.minute) < ($1.day, $1.minute) }.prefix(60))
+    }
+    /// Runs every time the data is saved
     static func update(_ data: SavedData) {
         let center = UNUserNotificationCenter.current()
         guard !UserDefaults.standard.bool(forKey: "demo") else { return }
@@ -553,11 +647,10 @@ enum Reminders {
             center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier).filter { $0 != "timer" })
             guard data.reminders else { return }
             add("battery", "Set your battery", "How much have you got today?", DateComponents(hour: 7, minute: 25), repeats: true)
-            for t in data.todos where t.homework && t.doneOn == nil {
-                guard let due = t.due, due > Day.today else { continue }
-                var when = Calendar.current.dateComponents([.year, .month, .day], from: Day.date(due - 1))
-                when.hour = 20
-                add(t.id.uuidString, t.title, "Due tomorrow.", when, repeats: false)
+            for n in notes(data, day: Day.today, minute: Day.minute(Date())) {
+                var when = Calendar.current.dateComponents([.year, .month, .day], from: Day.date(n.day))
+                when.hour = n.minute / 60; when.minute = n.minute % 60
+                add(n.id, n.title, n.body, when, repeats: false)
             }
         }
     }
@@ -574,4 +667,27 @@ enum Reminders {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "timer", content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
     }
     static func stopTimer() { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["timer"]) }
+}
+
+// MARK: - Sentences
+
+extension Reader {
+    /// Read as if said right now
+    init(_ sentence: String) {
+        self.init(sentence, today: Day.today, weekday: Day.weekday(Day.today), now: Day.now(), year: Calendar.current.component(.year, from: Date())) { y, m, d in
+            let parts = DateComponents(calendar: .current, year: y, month: m, day: d)
+            return parts.isValidDate ? parts.date.map(Day.index) : nil
+        }
+    }
+    /// With a time and no due date it belongs at that time
+    var timed: Bool { start != nil && !due }
+    var event: Event {
+        Event(title: title, day: day ?? Day.today, start: start, end: start.map { min(24 * 60 - 1, end ?? $0 + 60) })
+    }
+    /// Put on its day by hand, so a low battery leaves it there
+    var todo: Todo {
+        let on = due ? Day.today : day ?? Day.today
+        let long = length ?? start.flatMap { a in end.map { $0 - a } } ?? 15
+        return Todo(title: title, minutes: min(180, max(5, long)), day: on, due: due ? day : nil, homework: due, start: due ? nil : start, pinned: due ? nil : on)
+    }
 }

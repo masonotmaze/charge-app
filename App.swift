@@ -55,6 +55,8 @@ struct Root: View {
         }
         .clockSafe()
         .animation(.smooth(duration: 0.25), value: tab)
+        // On Week it stays above the plus
+        .overlay(alignment: .bottom) { NoticeBar().padding(.bottom, tab == 1 ? 68 : 8) }
         // A bar, not an inset: what scrolls behind the tabs fades out instead of showing through below them
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !typing {
@@ -73,6 +75,8 @@ struct Root: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
         .keyboardSafe()
         .scrollIndicators(.never)
+        .accessibilityHidden(store.leveled != nil)
+        .overlay { LevelUp() }
         .sheet(isPresented: $settings) { SettingsView() }
         .tint(energyColor(Double(store.data.energy)))
     }
@@ -346,13 +350,12 @@ struct SettingsView: View {
                                 let ok = on ? await Reminders.turnOn() : false
                                 denied = on && !ok
                                 store.data.reminders = ok
-                                Reminders.update(store.data)
                             }
                         }))
                         Toggle("Sounds", isOn: $store.data.sound)
                         Toggle("Vibration", isOn: $store.data.haptics)
                     } footer: {
-                        Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, and 8 pm the night before homework is due.")
+                        Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, 10 minutes before your events, when a task with a set time starts, and 8 pm the night before homework is due.")
                     }
                     ConnectSections()
                     Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }

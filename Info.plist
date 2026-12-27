@@ -8,8 +8,8 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleShortVersionString</key><string>1.4</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>1.5</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>MinimumOSVersion</key><string>26.0</string>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
@@ -17,7 +17,9 @@
 <key>UIAppFonts</key><array><string>Outfit_500Medium.ttf</string><string>Outfit_600SemiBold.ttf</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
-<key>NSCalendarsFullAccessUsageDescription</key><string>Charge shows your Apple and Google Calendar events in your day and week. It doesn't change them.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Charge shows your Apple and Google Calendar events in your day and week. It only adds the ones you tell it to.</string>
+<key>NSMicrophoneUsageDescription</key><string>Charge listens after you press the microphone, to add what you say to your calendar.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Your words are turned into text on this iPhone. They don't leave it.</string>
 <key>NSHealthShareUsageDescription</key><string>Charge shows your rings, movement, heart, breathing, hearing, sleep and workouts in its Health tab. They stay on this iPhone.</string>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>

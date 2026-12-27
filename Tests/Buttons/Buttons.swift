@@ -123,6 +123,8 @@ final class Buttons: XCTestCase {
         sees(app.buttons["Just right"], "how it felt"); shot("workout-done")
         app.buttons["Just right"].tap()
         gone(app.buttons["Just right"], "workout")
+        // Enough sets for a new level
+        if app.buttons["Keep going"].waitForExistence(timeout: 3) { app.buttons["Keep going"].tap() }
         sees(app.buttons["Settings"], "Today again")
     }
 
@@ -131,6 +133,8 @@ final class Buttons: XCTestCase {
         app.buttons["Finish set"].tap()
         app.buttons["Something hurts"].tap(); app.alerts.buttons["End workout"].tap()
         sees(text("1 set logged."), "1 set logged")
+        XCTAssertFalse(app.buttons["Easy"].exists, "Asked how a workout that hurt felt"); shot("workout-hurt")
+        app.buttons["Save"].tap(); sees(app.buttons["Settings"], "Today again")
     }
 
     func testOutside() {
@@ -171,6 +175,8 @@ final class Buttons: XCTestCase {
         sees(app.navigationBars["Edit"], "Edit")
         app.swipeUp(); app.swipeUp(); reach(app.buttons["Delete"]); app.buttons["Delete"].tap()
         gone(button("Water plants"), "the deleted to-do")
+        sees(app.buttons["Undo"], "Undo"); shot("undo"); app.buttons["Undo"].tap()
+        sees(button("Water plants"), "the to-do brought back")
 
         app.swipeDown(); app.swipeDown()
         app.buttons["Add"].tap(); app.buttons["Add event"].tap()
@@ -241,6 +247,9 @@ final class Buttons: XCTestCase {
         sees(text("1 of 3"), "1 of 3"); bed.tap(); sees(text("0 of 3"), "0 of 3"); bed.tap(); sees(text("1 of 3"), "1 of 3 again")
         let add = app.textFields.element(boundBy: 0); add.tap(); add.typeText("Drink water\n")
         sees(button("Drink water"), "new habit")
+        button("Drink water").press(forDuration: 1.2); app.buttons["Rename"].tap()
+        let name = app.alerts.textFields.firstMatch; sees(name, "rename question"); name.typeText(" daily"); shot("rename")
+        app.alerts.buttons["Save"].tap(); sees(button("Drink water daily"), "new name")
         button("Drink water").press(forDuration: 1.2); app.buttons["Delete"].tap(); gone(button("Drink water"), "deleted habit")
         let plus = button("Add one to"); reach(plus); plus.tap(); sees(like("34 of 50"), "goal went up")
         app.buttons["Add a goal"].tap()
@@ -253,5 +262,51 @@ final class Buttons: XCTestCase {
         reach(app.buttons["Save today"])
         let great = app.buttons["Great"]; if great.isHittable { great.tap(); XCTAssertTrue(great.isSelected, "Great") }
         app.buttons["Save today"].tap(); sees(app.buttons["Update"], "journal saved"); sleep(1); shot("journal-saved")
+        reach(app.buttons["Show all 4"]); app.buttons["Show all 4"].tap(); sees(like("Tired all day"), "the oldest entry"); shot("journal-all")
+    }
+
+    func testNowAndCatchUp() {
+        start("-energy", "72", "-now", "965")
+        let late = app.buttons["Catch up"]; sees(late, "Catch up"); reach(late)
+        sees(text("Now"), "what's on now"); shot("behind")
+        late.tap(); gone(late, "Catch up after using it"); sleep(1); shot("caught-up")
+        app.swipeUp(); sleep(1); shot("caught-up-lower")
+    }
+
+    func testTypeToAdd() {
+        start("-energy", "100", "-now", "600")
+        let field = app.textFields["Add something"]; reach(field); field.tap()
+        field.typeText("Haircut today 4pm")
+        sees(text("Haircut"), "what it understood"); sees(like("Event, today, 4:00"), "day and time"); sleep(1); shot("typing")
+        app.buttons["Add"].firstMatch.tap()
+        sees(app.buttons["Undo"], "Undo"); sleep(1); shot("typed")
+        let row = button("Haircut"); reach(row); row.tap(); sees(app.navigationBars["Edit event"], "event page"); app.buttons["Cancel"].tap()
+        let bag = button("Pack gym bag"); reach(bag); bag.press(forDuration: 1.2)
+        sees(app.buttons["Move to tomorrow"], "menu in Today"); shot("today-menu"); app.buttons["Move to tomorrow"].tap()
+        gone(button("Pack gym bag"), "the moved to-do"); app.buttons["Undo"].tap(); sees(button("Pack gym bag"), "the to-do back on today")
+        button("Pack gym bag").press(forDuration: 1.2); app.buttons["Edit"].tap(); sees(app.navigationBars["Edit"], "Edit")
+    }
+
+    func testVoice() {
+        start("-say", "Schedule a trip to the mall with a friend on Monday from 4 to 5 pm")
+        tab("Week"); app.buttons["Say an event"].tap()
+        sees(app.textFields["What's happening?"], "what it understood")
+        XCTAssertEqual(app.textFields["What's happening?"].value as? String, "Trip to the mall with a friend")
+        sleep(1); shot("voice")
+        app.buttons["Save"].firstMatch.tap(); gone(app.textFields["What's happening?"], "the page")
+        sees(button("Trip to the mall"), "the event in Week"); sleep(1); shot("voice-saved")
+    }
+
+    func testVoiceListening() {
+        start("-tab", "1", "-open", "voice")
+        sees(like("mall trip on Monday"), "the example"); sleep(1); shot("listening"); app.buttons["Cancel"].tap()
+        sees(app.buttons["Say an event"], "Week again"); shot("week-top")
+    }
+
+    func testLevelUp() {
+        start("-energy", "100", "-xp", "695")
+        let bag = button("Pack gym bag"); reach(bag); bag.tap()
+        let go = app.buttons["Keep going"]; sees(go, "the new level"); sleep(2); shot("level-up"); go.tap()
+        gone(go, "the new level"); tab("Progress"); sees(like("day streak"), "the streak"); sleep(1); shot("streak")
     }
 }

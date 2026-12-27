@@ -46,6 +46,34 @@ final class PhoneCalendar: ObservableObject {
         refresh()
     }
 
+    /// Saves an event you told it to, and returns its id there. Nil when Charge isn't allowed or there's no calendar to write in.
+    func add(_ e: Event, remind: Bool) async -> String? {
+        if !on { await turnOn() }
+        guard on else { return nil }
+        let open = store.calendars(for: .event).filter { $0.allowsContentModifications && !hidden.contains($0.calendarIdentifier) }
+        let usual = store.defaultCalendarForNewEvents?.calendarIdentifier
+        guard let into = open.first(where: { $0.calendarIdentifier == usual }) ?? open.first else { return nil }
+        let new = EKEvent(eventStore: store)
+        new.calendar = into
+        new.title = e.title
+        new.notes = e.notes
+        new.isAllDay = e.start == nil
+        new.startDate = Day.moment(e.day, e.start ?? 0)
+        new.endDate = e.start.map { Day.moment(e.day, e.end ?? min(24 * 60 - 1, $0 + 60)) } ?? new.startDate
+        if remind, e.start != nil { new.addAlarm(EKAlarm(relativeOffset: -600)) }
+        do { try store.save(new, span: .thisEvent, commit: true) } catch {
+            log.error("saving an event: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        refresh()
+        return new.eventIdentifier
+    }
+    /// Takes back one it just added
+    func undo(_ id: String) {
+        if let e = store.event(withIdentifier: id) { try? store.remove(e, span: .thisEvent, commit: true) }
+        refresh()
+    }
+
     func refresh() {
         guard on, EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             // Permission can be taken away in the iPhone's Settings at any time
@@ -123,7 +151,7 @@ struct ConnectSections: View {
             }
         } header: { Text("Apple and Google Calendar") } footer: {
             Text(calendar.refused ? "Calendar access is off for Charge. Allow full access in the iPhone's Settings app."
-                                  : "Shows your events in Today and Week. Charge doesn't change them.")
+                                  : "Shows your events in Today and Week. Charge only adds the ones you tell it to, and never changes the others.")
         }
         Section {
             Toggle("Apple Health", isOn: Binding(get: { health.on }, set: { now in

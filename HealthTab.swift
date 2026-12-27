@@ -171,7 +171,8 @@ private struct TrendPage: View {
         .chartXScale(domain: Day.date(store.today - length + 1)...Day.date(store.today + 1))
         .chartYScale(domain: .automatic(includesZero: metric.addsUp))
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: length == 7 ? 1 : 7)) { _ in
+            // In a month the last date is a week before the edge, so there's room for all of it
+            AxisMarks(values: (length == 7 ? Array(0..<7) : [7, 14, 21, 28]).map { Day.date(store.today - $0) }) { _ in
                 AxisValueLabel(format: length == 7 ? .dateTime.weekday(.narrow) : .dateTime.month(.abbreviated).day()).foregroundStyle(Ink.soft)
             }
         }

@@ -10,3 +10,6 @@ New fields in `SavedData`, and in anything stored inside it, must be optional. O
 
 ## Tests
 Run the "Build IPA" workflow with `buttons=true`: it presses the app's buttons in the simulator (`Tests/Buttons`) and checks the planning rules (`Tests/Rules`). Results and pictures are on the run's "Buttons" check. Mac minutes are limited, so don't run it for every small change.
+
+## Plan first
+Every update Mason asks for goes into `plan.txt` in the project's shared folder (`/mnt/project-files/plan.txt`) before anything else. Build only what they say to build, and don't merge unless they ask.

@@ -94,4 +94,77 @@ final class Rules: XCTestCase {
             }
         }
     }
+
+    func testCatchUp() {
+        let s = store(59) { $0.todos = [Todo(title: "Small", minutes: 15)] }
+        let read = s.blocks.first { $0.kind == .read }!
+        s.finish(.read, minutes: 5, xp: 0)
+        for now in stride(from: 18 * 60, through: 21 * 60 + 30, by: 30) {
+            s.catchUp(at: now)
+            for p in s.plan {
+                if case .block(let b) = p.part, b.kind == .read { XCTAssertEqual(p.start, 7 * 60 + 30, "Done things stay where they were"); XCTAssertEqual(b, read); continue }
+                if let start = p.start { XCTAssertGreaterThanOrEqual(start, now); XCTAssertLessThanOrEqual(p.end, Store.evening) }
+            }
+            XCTAssertFalse(s.isBehind(at: now))
+        }
+        XCTAssertFalse(s.isBehind(at: Store.evening))
+    }
+
+    func testStreakForgivesOneDay() {
+        func streak(_ ago: Int...) -> (Int, Int) {
+            let s = store { d in for a in ago { d.finished[Day.today - a] = ["read"] } }
+            return (s.streak, s.bestStreak)
+        }
+        XCTAssertTrue(streak(0, 1, 2) == (3, 3))
+        XCTAssertTrue(streak(1, 2) == (2, 2), "Today isn't over yet")
+        XCTAssertTrue(streak(0, 2, 3) == (3, 3), "One missed day is skipped")
+        XCTAssertTrue(streak(2, 3) == (2, 2), "Yesterday missed, today still open")
+        XCTAssertTrue(streak(3, 4) == (0, 2), "Two in a row end it")
+        XCTAssertTrue(streak(0, 3, 4, 5) == (1, 3))
+        XCTAssertTrue(streak() == (0, 0))
+    }
+
+    func testReminders() {
+        var d = SavedData()
+        d.todos = [Todo(title: "Essay", due: t + 1, homework: true), Todo(title: "Call", day: t, start: 17 * 60), Todo(title: "Gone", day: t, start: 9 * 60), Todo(title: "Any time")]
+        d.events = [Event(title: "Game", day: t, start: 18 * 60), Event(title: "Trip", day: t + 1)]
+        XCTAssertEqual(Reminders.notes(d, day: t, minute: 12 * 60).map { "\($0.title) \($0.day - t) \($0.minute)" }, ["Call 0 1020", "Game 0 1070", "Essay 0 1200"])
+        XCTAssertEqual(Reminders.notes(d, day: t, minute: 21 * 60).map { "\($0.title) \($0.day - t) \($0.minute) \($0.body)" }, ["Essay 1 450 Due today."])
+        d.todos[0].doneOn = t
+        XCTAssertTrue(Reminders.notes(d, day: t, minute: 21 * 60).isEmpty)
+    }
+
+    func testUndo() {
+        let s = store { $0.todos = ["A", "B", "C"].map { Todo(title: $0) }; $0.events = [Event(title: "E")] }
+        s.remove(s.data.todos[1]); XCTAssertEqual(s.data.todos.map(\.title), ["A", "C"])
+        s.notice?.undo?(s); XCTAssertEqual(s.data.todos.map(\.title), ["A", "B", "C"])
+        s.remove(s.data.events![0]); XCTAssertEqual(s.data.events, [])
+        s.notice?.undo?(s); XCTAssertEqual(s.data.events?.count, 1)
+    }
+
+    func testLevelIsCelebratedOnce() {
+        let s = store { $0.xp = 95; $0.topLevel = 1; $0.todos = [Todo(title: "A")] }
+        s.leveled = nil
+        s.toggle(s.data.todos[0]); XCTAssertEqual(s.leveled, 2); s.leveled = nil
+        s.toggle(s.data.todos[0]); s.toggle(s.data.todos[0]); XCTAssertNil(s.leveled)
+    }
+
+    func testSentences() {
+        func read(_ s: String) -> Reader { Reader(s, today: 100, weekday: 3, now: 15 * 60, year: 2026) { _, m, d in m * 40 + d } }
+        func check(_ s: String, _ title: String, _ day: Int?, _ start: Int?, _ end: Int? = nil, line: UInt = #line) {
+            let r = read(s)
+            XCTAssertEqual(r.title, title, line: line); XCTAssertEqual(r.day, day, s, line: line)
+            XCTAssertEqual(r.start, start, s, line: line); XCTAssertEqual(r.end, end, s, line: line)
+        }
+        check("Schedule a trip to the mall with a friend on Monday from 4 to 5 pm", "Trip to the mall with a friend", 106, 960, 1020)
+        check("mall trip monday 4 to 5", "Mall trip", 106, 960, 1020)
+        check("dentist tomorrow at 9:30", "Dentist", 101, 570)
+        check("read 5 to 10 pages", "Read 5 to 10 pages", nil, nil)
+        check("buy 2 sun hats", "Buy 2 sun hats", nil, nil)
+        let essay = read("essay due friday")
+        XCTAssertTrue(essay.due); XCTAssertEqual(essay.day, 103); XCTAssertEqual(essay.title, "Essay")
+        XCTAssertEqual(Reader("essay due tomorrow").todo.due, t + 1)
+        XCTAssertEqual(Reader("run tomorrow for 20 minutes").todo.minutes, 20)
+        XCTAssertEqual(Reader("game tomorrow at 6 pm").event.end, 19 * 60)
+    }
 }

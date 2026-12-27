@@ -7,12 +7,22 @@ struct TodayView: View {
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var open: Block?
     @State private var settings = false
+    @State private var editing: Todo?
+    @State private var event: Event?
+    /// What's typed at the top of the day, and whether something with a time is a task instead of an event
+    @State private var typed = ""
+    @State private var asTask = false
 
     enum Entry: Identifiable {
         case block(Block), todo(Todo), school, event(Event)
         var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString; case .school: return "school"; case .event(let e): return e.id.uuidString } }
     }
-    struct Slot: Identifiable { var id: String; var start: Int; var end = 0; var entries: [Entry] = [] }
+    /// One line, with its own times where it has any
+    struct Row: Identifiable {
+        var entry: Entry, start: Int?, end = 0, done = false
+        var id: String { entry.id }
+    }
+    struct Slot: Identifiable { var id: String; var start: Int; var end = 0; var rows: [Row] = [] }
     /// Sorts after everything with a time
     private static let whenever = 24 * 60
 
@@ -23,16 +33,24 @@ struct TodayView: View {
             let entry: Entry
             switch p.part { case .block(let b): entry = .block(b); case .todo(let t): entry = .todo(t) }
             let start = p.start ?? Self.whenever
+            let row = Row(entry: entry, start: p.start, end: p.end, done: store.isDone(p))
             // Parts right after each other share one time
             if let i = all.firstIndex(where: { p.moved ? $0.id.hasPrefix("moved") && ($0.start == start || $0.end == start) : $0.id == "home\(p.home)" }) {
-                all[i].entries.append(entry); all[i].end = p.end
+                all[i].rows.append(row); all[i].end = p.end
             } else {
-                all.append(Slot(id: (p.moved ? "moved" : "home") + "\(p.moved ? start : p.home)", start: start, end: p.end, entries: [entry]))
+                all.append(Slot(id: (p.moved ? "moved" : "home") + "\(p.moved ? start : p.home)", start: start, end: p.end, rows: [row]))
             }
         }
-        if School.on(store.today) == .school { all.append(Slot(id: "School", start: store.schoolStarts(store.today), entries: [.school])) }
-        for e in store.events(on: store.today) { all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, entries: [.event(e)])) }
-        for t in store.extras { if let at = t.start { all.append(Slot(id: t.id.uuidString, start: at, entries: [.todo(t)])) } }
+        if School.on(store.today) == .school {
+            let at = store.schoolStarts(store.today)
+            all.append(Slot(id: "School", start: at, rows: [Row(entry: .school, start: at, end: School.ends)]))
+        }
+        for e in store.events(on: store.today) {
+            all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, rows: [Row(entry: .event(e), start: e.start, end: e.end ?? (e.start ?? 0) + 60)]))
+        }
+        for t in store.extras {
+            if let at = t.start { all.append(Slot(id: t.id.uuidString, start: at, rows: [Row(entry: .todo(t), start: at, end: at + t.minutes, done: t.doneOn != nil)])) }
+        }
         return all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
     }
     private func time(_ start: Int, spoken: Bool = false) -> String {
@@ -83,44 +101,8 @@ struct TodayView: View {
                     .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: 14) {
-                Heading(text: "Your day", side: Day.length(total))
-                ForEach(slots) { slot in
-                    if !slot.entries.isEmpty {
-                        Hairline()
-                        HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
-                                // Two rows can both say 7:30
-                                if slot.start >= 0, slot.start < Self.whenever {
-                                    Text(slot.start < 12 * 60 ? "AM" : "PM").font(.caption2.weight(.medium)).foregroundStyle(Ink.soft)
-                                }
-                            }
-                                .lineLimit(1).minimumScaleFactor(0.5)
-                                .frame(width: 52, alignment: .leading)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(time(slot.start, spoken: true))
-                            VStack(alignment: .leading, spacing: 14) {
-                                ForEach(slot.entries) { entry in
-                                    row(entry, color)
-                                        .transition(.blurReplace)
-                                }
-                            }
-                        }
-                    }
-                }
-                if moved > 0 {
-                    Hairline()
-                    Text("\(moved) moved to later this week. Raise the battery to bring \(moved == 1 ? "it" : "them") back.")
-                        .font(.footnote).foregroundStyle(Ink.soft).transition(.opacity)
-                }
-                if store.data.energy < 25 {
-                    Hairline()
-                    Text("Then rest.").font(.title3.weight(.medium)).foregroundStyle(Ink.soft).transition(.opacity)
-                }
-            }
-            .panel()
-            .animation(.smooth(duration: 0.45), value: store.data.energy)
+            // Once a minute, so "in 25 min" keeps counting
+            TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color) }
         }
         .onAppear {
             motion.calm = calm
@@ -137,6 +119,8 @@ struct TodayView: View {
             }
         }
         .sheet(isPresented: $settings) { SettingsView() }
+        .sheet(item: $editing) { TodoEditor(todo: $0) }
+        .sheet(item: $event) { EventEditor(event: $0) }
         .task {
             guard store.demo else { return }
             switch UserDefaults.standard.string(forKey: "open") {
@@ -149,6 +133,120 @@ struct TodayView: View {
             default: break
             }
         }
+    }
+
+    private func day(_ now: Int, _ color: Color) -> some View {
+        let slots = slots
+        // The first thing that isn't over or done
+        let next = slots.lazy.flatMap(\.rows).first { $0.start != nil && !$0.done && $0.end > now }
+        return VStack(alignment: .leading, spacing: 14) {
+            Heading(text: "Your day", side: Day.length(total))
+            adder(color)
+            if store.isBehind(at: now) {
+                Hairline()
+                HStack(spacing: 12) {
+                    Text("Running behind? Plan the rest from now.").font(.footnote).foregroundStyle(Ink.soft)
+                    Spacer(minLength: 0)
+                    Button {
+                        withAnimation(.smooth(duration: 0.45)) { store.catchUp(at: now) }
+                        Feel.success(store.data)
+                    } label: { Text("Catch up").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44).contentShape(Capsule()) }
+                        .buttonStyle(Press())
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                .transition(.opacity)
+            }
+            ForEach(slots) { slot in
+                Hairline()
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                        // Two rows can both say 7:30
+                        if slot.start >= 0, slot.start < Self.whenever {
+                            Text(slot.start < 12 * 60 ? "AM" : "PM").font(.caption2.weight(.medium)).foregroundStyle(Ink.soft)
+                        }
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .frame(width: 52, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(time(slot.start, spoken: true))
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(slot.rows) { r in
+                            let here = r.id == next?.id
+                            VStack(alignment: .leading, spacing: 3) {
+                                if here, let start = r.start {
+                                    Text(start <= now ? "Now" : "In \(Day.length(start - now))")
+                                        .font(.caption.weight(.bold)).foregroundStyle(color).contentTransition(.numericText())
+                                }
+                                row(r.entry, color)
+                            }
+                            .background { if here { RoundedRectangle(cornerRadius: 14).fill(color.opacity(0.16)).padding(-9) } }
+                            // Over and not done steps back, but can still be done
+                            .opacity(r.start != nil && r.end <= now && !r.done ? 0.6 : 1)
+                            .transition(.blurReplace)
+                        }
+                    }
+                }
+            }
+            if moved > 0 {
+                Hairline()
+                Text("\(moved) moved to later this week. Raise the battery to bring \(moved == 1 ? "it" : "them") back.")
+                    .font(.footnote).foregroundStyle(Ink.soft).transition(.opacity)
+            }
+            if store.data.energy < 25 {
+                Hairline()
+                Text("Then rest.").font(.title3.weight(.medium)).foregroundStyle(Ink.soft).transition(.opacity)
+            }
+        }
+        .panel()
+        .animation(.smooth(duration: 0.45), value: store.data.energy)
+        .animation(.smooth(duration: 0.35), value: next?.id)
+    }
+
+    /// Type a sentence and see what it becomes before you add it
+    @ViewBuilder private func adder(_ color: Color) -> some View {
+        let read = Reader(typed)
+        TextField("Add something", text: $typed, prompt: Text("Add something, like dentist tue 4pm").foregroundStyle(Ink.soft))
+            .submitLabel(.done).onSubmit { add(read) }
+        if !read.title.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                if read.timed {
+                    Picker("Kind", selection: $asTask) { Text("Event").tag(false); Text("Task").tag(true) }.pickerStyle(.segmented)
+                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(read.title).font(.body.weight(.semibold))
+                        Text(meaning(read)).font(.footnote).foregroundStyle(Ink.soft)
+                    }
+                    Spacer(minLength: 0)
+                    Button { add(read) } label: { Text("Add").font(.headline).foregroundStyle(Ink.dark).padding(.horizontal, 8) }.buttonStyle(.glassProminent)
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+    private func meaning(_ r: Reader) -> String {
+        if r.due, let day = r.day { return "Homework, due " + Day.name(day).lowercasedIfRelative }
+        var parts = [r.timed ? (asTask ? "Task" : "Event") : "To-do", Day.name(r.day ?? store.today).lowercasedIfRelative]
+        if let at = r.start { parts.append(Day.clock(at) + (r.end.map { " to " + Day.clock($0) } ?? "")) }
+        return parts.joined(separator: ", ")
+    }
+    private func add(_ r: Reader) {
+        guard !r.title.isEmpty else { return }
+        withAnimation(.smooth(duration: 0.4)) {
+            if r.timed, !asTask {
+                let new = r.event
+                store.put(new)
+                store.say("\(new.title) added, \(Day.name(new.day).lowercasedIfRelative)") { $0.data.events?.removeAll { $0.id == new.id } }
+            } else {
+                let new = r.todo
+                store.put(new)
+                store.say("\(new.title) added, " + (new.due.map { "due " + Day.name($0).lowercasedIfRelative } ?? Day.name(new.day).lowercasedIfRelative)) { $0.data.todos.removeAll { $0.id == new.id } }
+            }
+            typed = ""; asTask = false
+        }
+        hideKeyboard()
+        Feel.success(store.data)
     }
 
     @ViewBuilder private func row(_ entry: Entry, _ color: Color) -> some View {
@@ -176,16 +274,19 @@ struct TodayView: View {
             }
             .foregroundStyle(Ink.soft).accessibilityElement(children: .combine)
         case .event(let e):
-            HStack(alignment: .firstTextBaseline) {
-                Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color)
-                Spacer(minLength: 10)
-                if let end = e.end { Text("until \(Day.dial(end))").foregroundStyle(Ink.soft) }
+            Button { event = e } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color).multilineTextAlignment(.leading)
+                    Spacer(minLength: 10)
+                    if let end = e.end { Text("until \(Day.dial(end))").foregroundStyle(Ink.soft) }
+                }
+                .contentShape(Rectangle())
             }
-            .accessibilityElement(children: .combine)
+            .buttonStyle(Press())
         case .todo(let t):
             Button { withAnimation { store.toggle(t) } } label: {
                 HStack(spacing: 10) {
-                    Check(on: t.doneOn != nil, color: color)
+                    Check(on: t.doneOn != nil, color: color).earns(10, when: t.doneOn != nil, color: color)
                     Text(t.title).strikethrough(t.doneOn != nil).opacity(t.doneOn == nil ? 1 : 0.55).multilineTextAlignment(.leading)
                     Spacer(minLength: 10)
                     Minutes(value: t.minutes).font(.system(.body)).foregroundStyle(Ink.soft)
@@ -193,6 +294,16 @@ struct TodayView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(Press())
+            .contextMenu {
+                Button("Edit") { editing = t }
+                if t.doneOn == nil {
+                    Button("Move to tomorrow") {
+                        withAnimation { store.move(t.id, to: store.today + 1) }
+                        store.say("\(t.title) moved to tomorrow") { s in if let i = s.data.todos.firstIndex(where: { $0.id == t.id }) { s.data.todos[i] = t } }
+                    }
+                }
+                Button("Delete", role: .destructive) { withAnimation { store.remove(t) } }
+            }
         }
     }
 }
@@ -356,6 +467,8 @@ struct WorkoutView: View {
     @State private var restLeft = 0.0
     @State private var over = false
     @State private var hurt = false
+    /// Ended because something hurt
+    @State private var stopped = false
     @State private var leaving = false
     @State private var began = Date()
     private let restTime = 60.0
@@ -384,7 +497,7 @@ struct WorkoutView: View {
             if restLeft == 0 { withAnimation { self.restEnds = nil }; Feel.timerEnd(store.data) }
         }
         .alert("Stop here for today", isPresented: $hurt) {
-            Button("End workout") { withAnimation { restEnds = nil; over = true } }
+            Button("End workout") { withAnimation { restEnds = nil; over = true; stopped = true } }
             Button("I'm fine, go back", role: .cancel) {}
         } message: {
             Text("Pain, dizziness or trouble breathing means stop. Tell a parent or coach, and get help right away if it's bad or doesn't go away.")
@@ -445,6 +558,10 @@ struct WorkoutView: View {
         Spacer()
         if done == 0 {
             BigButton("Close") { dismiss() }
+        } else if stopped {
+            // "Easy" or "Hard" says nothing about a workout that hurt
+            Text("Your next workout stays the same. Take a rest day if it still hurts.").foregroundStyle(Ink.soft)
+            BigButton("Save") { save(0) }
         } else {
             Text("How did that feel?").font(.title3.weight(.medium))
             Text("The trainer uses this to set your next workout.").foregroundStyle(Ink.soft)

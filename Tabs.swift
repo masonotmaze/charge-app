@@ -18,7 +18,8 @@ struct TodoRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { withAnimation(.spring(duration: 0.4)) { store.toggle(todo) } } label: {
-                Check(on: todo.doneOn != nil, color: energyColor(Double(store.data.energy))).frame(width: 34, height: 40).contentShape(Rectangle())
+                Check(on: todo.doneOn != nil, color: energyColor(Double(store.data.energy)))
+                    .earns(10, when: todo.doneOn != nil, color: energyColor(Double(store.data.energy))).frame(width: 34, height: 40).contentShape(Rectangle())
             }
             .buttonStyle(Press())
             .accessibilityLabel(todo.doneOn == nil ? "Mark \(todo.title) done" : "Mark \(todo.title) not done")
@@ -29,10 +30,10 @@ struct TodoRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                .opacity(todo.doneOn == nil ? 1 : 0.6)
             }
             .buttonStyle(Press())
         }
-        .opacity(todo.doneOn == nil ? 1 : 0.6)
         .contextMenu {
             ForEach(0..<7, id: \.self) { i in
                 Button("Move to \(Day.name(store.today + i).lowercasedIfRelative)") { withAnimation { store.move(todo.id, to: store.today + i) } }
@@ -99,6 +100,7 @@ struct WeekView: View {
     @State private var places = Places()
     @State private var from: CGRect?
     @State private var month = false
+    @State private var talking = false
     /// The day picked in the calendar, opened once that is gone
     @State private var chosen: Int?
     @Namespace private var space
@@ -118,7 +120,14 @@ struct WeekView: View {
                         .accessibilityLabel("Calendar")
                         .offset(x: 42, y: 2)
                     }
-                    .frame(maxWidth: .infinity).padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .leading) {
+                        Button { Feel.pick(store.data); talking = true } label: { Image(systemName: "mic").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44).contentShape(Circle()) }
+                            .buttonStyle(Press())
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            .accessibilityLabel("Say an event")
+                    }
+                    .padding(.top, 8)
                 VStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { i in
                         if i > 0 { Hairline() }
@@ -153,6 +162,7 @@ struct WeekView: View {
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
         .sheet(item: $event) { EventEditor(event: $0) }
+        .sheet(isPresented: $talking) { VoiceSheet() }
         .fullScreenCover(isPresented: $month, onDismiss: { if let day = chosen { chosen = nil; show(day) } }) {
             MonthPage { chosen = $0 }.navigationTransition(.zoom(sourceID: "month", in: space))
         }
@@ -161,6 +171,7 @@ struct WeekView: View {
             switch UserDefaults.standard.string(forKey: "open") {
             case "day": show(store.today)
             case "month": month = true
+            case "voice": talking = true
             case "event": event = Event(day: store.today, start: 17 * 60, end: 18 * 60)
             default: break
             }
@@ -238,6 +249,9 @@ struct BetterView: View {
     @State private var goal: Goal?
     @State private var answer = ""
     @State private var mood = 2
+    @State private var renaming: Habit?
+    @State private var newName = ""
+    @State private var everything = false
     @FocusState private var writing: Bool
     static let moods = ["Rough", "Low", "Okay", "Good", "Great"]
     private static let questions = [
@@ -245,7 +259,8 @@ struct BetterView: View {
         "Who helped you today, or who did you help?", "What do you want tomorrow to look like?",
         "What are you proud of this week?", "What gave you energy today?", "What drained you today?",
     ]
-    private var question: String { Self.questions[abs(store.today) % Self.questions.count] }
+    private static func question(_ day: Int) -> String { questions[abs(day) % questions.count] }
+    private var question: String { Self.question(store.today) }
     private var written: JournalEntry? { store.data.journal.last { $0.day == store.today } }
     private var color: Color { energyColor(Double(store.data.energy)) }
 
@@ -260,8 +275,41 @@ struct BetterView: View {
             .onChange(of: answer) { _, _ in if writing { showSave(page, after: 0) } }
         }
         .sheet(item: $goal) { GoalEditor(goal: $0) }
-        .onAppear { if let w = written { answer = w.text; mood = w.mood } }
-        .onChange(of: store.today) { _, _ in answer = ""; mood = 2 }
+        .onAppear {
+            fileOldDraft()
+            if let d = Draft.saved, !store.demo { answer = d.text; mood = d.mood } else if let w = written { answer = w.text; mood = w.mood }
+        }
+        .onChange(of: answer) { _, _ in keepDraft() }
+        .onChange(of: mood) { _, _ in keepDraft() }
+        .onChange(of: store.today) { _, _ in fileOldDraft(); answer = written?.text ?? ""; mood = written?.mood ?? 2 }
+        .alert("Rename habit", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { h in
+            TextField("Habit", text: $newName)
+            Button("Save") {
+                let t = newName.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty, let i = store.data.habits.firstIndex(where: { $0.id == h.id }) { store.data.habits[i].title = t }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// What you wrote but didn't save yet, kept in case the app closes
+    private struct Draft: Codable {
+        var day: Int, text: String, mood: Int
+        private static let key = "journal.draft"
+        static var saved: Draft? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Draft.self, from: $0) } }
+        static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+        func keep() { if let raw = try? JSONEncoder().encode(self) { UserDefaults.standard.set(raw, forKey: Self.key) } }
+    }
+    private func keepDraft() {
+        guard !store.demo else { return }
+        if answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (written?.text == answer && written?.mood == mood) { Draft.forget() }
+        else { Draft(day: store.today, text: answer, mood: mood).keep() }
+    }
+    /// The day ended before you pressed Save, so it goes into the journal under that day
+    private func fileOldDraft() {
+        guard !store.demo, let d = Draft.saved, d.day < store.today else { return }
+        Draft.forget()
+        write(d.text, d.mood, on: d.day)
     }
 
     /// Keeps the save button above the keyboard while you write
@@ -279,7 +327,7 @@ struct BetterView: View {
                 Hairline()
                 Button { flip(h) } label: {
                     HStack(spacing: 12) {
-                        Check(on: h.days.contains(store.today), color: color)
+                        Check(on: h.days.contains(store.today), color: color).earns(5, when: h.days.contains(store.today), color: color)
                         Text(h.title).multilineTextAlignment(.leading)
                         Spacer()
                         // The last seven days
@@ -295,7 +343,10 @@ struct BetterView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
-                .contextMenu { Button("Delete", role: .destructive) { withAnimation { store.data.habits.removeAll { $0.id == h.id } } } }
+                .contextMenu {
+                    Button("Rename") { newName = h.title; renaming = h }
+                    Button("Delete", role: .destructive) { withAnimation { store.remove(h) } }
+                }
             }
             Hairline()
             TextField("Add a habit", text: $habit, prompt: Text("Add a habit").foregroundStyle(Ink.soft)).submitLabel(.done).onSubmit {
@@ -333,10 +384,16 @@ struct BetterView: View {
                         guard let i = store.data.goals.firstIndex(where: { $0.id == g.id }), g.now < g.target else { return }
                         withAnimation(.snappy) { store.data.goals[i].now += 1 }
                         if g.now + 1 == g.target { Feel.success(store.data) } else { Feel.tap(store.data) }
-                    } label: { Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).frame(width: 42, height: 42) }
+                    } label: {
+                        Image(systemName: g.now < g.target ? "plus" : "checkmark").font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(g.now < g.target ? .white : color)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 42, height: 42)
+                    }
                         .buttonStyle(Press())
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel("Add one to \(g.title)")
+                        .glassEffect(.regular.interactive(g.now < g.target), in: .circle)
+                        .allowsHitTesting(g.now < g.target)
+                        .accessibilityLabel(g.now < g.target ? "Add one to \(g.title)" : "\(g.title), reached")
                 }
             }
             Hairline()
@@ -358,24 +415,33 @@ struct BetterView: View {
             Button(written == nil ? "Save today" : "Update") { write() }
                 .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && written == nil)
                 .id("save")
-            ForEach(store.data.journal.filter { $0.day != store.today }.suffix(3).reversed()) { e in
+            let older = Array(store.data.journal.filter { $0.day != store.today }.reversed())
+            ForEach(everything ? older : Array(older.prefix(3))) { e in
                 Hairline()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(Day.name(e.day)), \(Self.moods[min(4, max(0, e.mood))].lowercased())").font(.footnote).foregroundStyle(Ink.soft)
                     Text(e.text)
                 }
             }
+            if older.count > 3 {
+                Hairline()
+                Button(everything ? "Show fewer" : "Show all \(older.count)") { withAnimation(.smooth(duration: 0.35)) { everything.toggle() } }
+            }
         }
         .panel()
     }
-    private func write() {
+    private func write(_ text: String, _ mood: Int, on day: Int) {
         var d = store.data
-        if let i = d.journal.lastIndex(where: { $0.day == store.today }) {
-            d.journal[i].text = answer; d.journal[i].mood = mood
+        if let i = d.journal.lastIndex(where: { $0.day == day }) {
+            d.journal[i].text = text; d.journal[i].mood = mood
         } else {
-            d.journal.append(JournalEntry(day: store.today, mood: mood, question: question, text: answer)); d.xp += 10
+            d.journal.append(JournalEntry(day: day, mood: mood, question: Self.question(day), text: text)); d.xp += 10
         }
         withAnimation { store.data = d }
+    }
+    private func write() {
+        write(answer, mood, on: store.today)
+        Draft.forget()
         hideKeyboard()
         Feel.success(store.data)
     }
@@ -394,7 +460,7 @@ struct GoalEditor: View {
                     TextField("Counted in, like chapters", text: $goal.unit, prompt: Text("Counted in, like chapters").foregroundStyle(Ink.soft))
                     Stepper("Target: \(goal.target)", value: $goal.target, in: 1...1000)
                     Stepper("Now: \(goal.now)", value: $goal.now, in: 0...1000)
-                    if exists { Button("Delete", role: .destructive) { store.data.goals.removeAll { $0.id == goal.id }; dismiss() } }
+                    if exists { Button("Delete", role: .destructive) { withAnimation { store.remove(goal) }; dismiss() } }
                 }
                 .listRowBackground(Color.white.opacity(0.12))
             }
@@ -427,7 +493,7 @@ struct ProgressTab: View {
     var body: some View {
         Screen(title: "Progress") {
             VStack(alignment: .leading, spacing: 12) {
-                fact("Streak", store.streak == 1 ? "1 day" : "\(store.streak) days")
+                streak
                 Hairline()
                 fact("Longest streak", store.bestStreak == 1 ? "1 day" : "\(store.bestStreak) days")
                 Hairline()
@@ -492,6 +558,29 @@ struct ProgressTab: View {
         }
         .onChange(of: active, initial: true) { _, on in
             if on { withAnimation(.smooth(duration: 0.8)) { grown = true } } else { grown = false }
+        }
+    }
+    /// The number that brings you back, and the week behind it
+    private var streak: some View {
+        let color = energyColor(Double(store.data.energy))
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: "\(store.streak)").font(.display(72, .medium).monospacedDigit()).foregroundStyle(color)
+                Text("day streak").font(.title3.weight(.medium))
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 0) {
+                ForEach((store.today - 6)...store.today, id: \.self) { d in
+                    VStack(spacing: 6) {
+                        Check(on: store.wasActive(d), color: color)
+                        Text(Day.date(d).formatted(.dateTime.weekday(.narrow))).font(.footnote).foregroundStyle(d == store.today ? .white : Ink.soft)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Day.name(d) + (store.wasActive(d) ? ", done" : ", nothing yet"))
+                }
+            }
+            Text("One missed day is safe. Two in a row start it over.").font(.footnote).foregroundStyle(Ink.soft)
         }
     }
     /// On how many of the last seven days you did each thing
@@ -559,6 +648,7 @@ struct XPTab: View {
     @State private var grown = false
     /// The pathway: a new rank at each of these levels
     private static let ranks = [(1, "Kinda bad"), (5, "Getting there"), (10, "Solid"), (25, "Beast"), (50, "Master"), (100, "Grandmaster")]
+    static func rank(_ level: Int) -> String { ranks.last { $0.0 <= level }?.1 ?? "" }
 
     private struct Way: Identifiable { var id: String; var name: String; var worth: String; var done: Bool }
     /// What still earns XP today, with the same amounts the app really gives
@@ -583,7 +673,7 @@ struct XPTab: View {
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         let level = store.level
-        let rank = Self.ranks.last { $0.0 <= level.number }?.1 ?? ""
+        let rank = Self.rank(level.number)
         Screen(title: "XP") {
             ZStack {
                 Circle().stroke(.white.opacity(0.16), lineWidth: 16)

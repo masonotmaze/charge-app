@@ -7,3 +7,6 @@ Mason's installed app is signed as `com.bhoupjl.lxowshbsia`. Every update must b
 
 ## Saved data
 New fields in `SavedData`, and in anything stored inside it, must be optional. Otherwise data from older versions won't open.
+
+## Tests
+Run the "Build IPA" workflow with `buttons=true`: it presses the app's buttons in the simulator (`Tests/Buttons`) and checks the planning rules (`Tests/Rules`). Results and pictures are on the run's "Buttons" check. Mac minutes are limited, so don't run it for every small change.

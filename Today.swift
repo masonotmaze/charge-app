@@ -64,7 +64,7 @@ struct TodayView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 RollingNumber(motion: motion, size: 132)
-                ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).id(line).transition(.blurReplace) }
+                ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
                     .animation(.smooth(duration: 0.35), value: line)
             }
 
@@ -75,19 +75,30 @@ struct TodayView: View {
                     store.setEnergy(Int(motion.line.rounded()))
                     Feel.tap(store.data)
                 }
-                HStack { Text("15%"); Spacer(); Text("100%") }
-                    .font(.footnote).foregroundStyle(.white.opacity(0.75)).padding(.horizontal, 8)
+                // 15% sits under the lowest point the bar goes to, not under the empty edge
+                Text("100%").padding(.trailing, 18).frame(maxWidth: .infinity, alignment: .trailing)
+                    .overlay {
+                        GeometryReader { g in Text("15%").fixedSize().position(x: 7 + (g.size.width - 25) * 0.15, y: g.size.height / 2) }
+                    }
+                    .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                Heading(text: "Your day", side: total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min")
+                Heading(text: "Your day", side: Day.length(total))
                 ForEach(slots) { slot in
                     if !slot.entries.isEmpty {
                         Hairline()
                         HStack(alignment: .top, spacing: 14) {
-                            Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                                // Two rows can both say 7:30
+                                if slot.start >= 0, slot.start < Self.whenever {
+                                    Text(slot.start < 12 * 60 ? "AM" : "PM").font(.caption2.weight(.medium)).foregroundStyle(Ink.soft)
+                                }
+                            }
                                 .lineLimit(1).minimumScaleFactor(0.5)
                                 .frame(width: 52, alignment: .leading)
+                                .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(time(slot.start, spoken: true))
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(slot.entries) { entry in
@@ -165,7 +176,12 @@ struct TodayView: View {
             }
             .foregroundStyle(Ink.soft).accessibilityElement(children: .combine)
         case .event(let e):
-            Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color)
+            HStack(alignment: .firstTextBaseline) {
+                Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color)
+                Spacer(minLength: 10)
+                if let end = e.end { Text("until \(Day.dial(end))").foregroundStyle(Ink.soft) }
+            }
+            .accessibilityElement(children: .combine)
         case .todo(let t):
             Button { withAnimation { store.toggle(t) } } label: {
                 HStack(spacing: 10) {
@@ -190,13 +206,17 @@ struct TimerView: View {
     @State private var ends: Date?
     @State private var left = 0.0
     @State private var finished = false
+    @State private var leaving = false
     private var total: Double { Double(block.minutes * 60) }
     private let beat = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         VStack(alignment: .leading, spacing: 20) {
-            CloseButton { close() }
+            CloseButton {
+                // Time you already put in isn't thrown away without asking
+                if finished || total - left >= 30 { if ends != nil { startOrPause() }; leaving = true } else { close() }
+            }
             Spacer()
             Text(block.title).font(.title2.weight(.semibold))
             Text(block.detail).foregroundStyle(Ink.soft)
@@ -220,6 +240,11 @@ struct TimerView: View {
         .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
         .onAppear { left = total }
+        .alert("Save your time?", isPresented: $leaving) {
+            Button("Save \(count(spent, "minute"))") { complete() }
+            Button("Don't save", role: .destructive) { close() }
+            Button("Go back", role: .cancel) {}
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onReceive(beat) { _ in
             guard let ends else { return }
@@ -249,8 +274,9 @@ struct TimerView: View {
         Feel.tap(store.data)
     }
     private func close() { Reminders.stopTimer(); dismiss() }
+    private var spent: Int { max(1, Int(((total - left) / 60).rounded())) }
     private func complete() {
-        let minutes = max(1, Int(((total - left) / 60).rounded()))
+        let minutes = spent
         store.finish(block.kind, minutes: minutes, xp: minutes * 2)
         close()
     }
@@ -278,7 +304,7 @@ struct OutsideView: View {
             VStack(alignment: .leading, spacing: 20) {
                 CloseButton { dismiss() }
                 Text(block.title).font(.display(48))
-                Text("Go for about \(block.minutes) minutes, then log it here.").foregroundStyle(Ink.soft)
+                Text("Go for about \(count(block.minutes, "minute")), then log it here.").foregroundStyle(Ink.soft)
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(tips.enumerated()), id: \.offset) { i, tip in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -288,7 +314,7 @@ struct OutsideView: View {
                     }
                 }.panel()
                 VStack(spacing: 14) {
-                    Stepper(value: $minutes, in: 1...180) { Text("\(minutes) minutes").contentTransition(.numericText(value: Double(minutes))) }
+                    Stepper(value: $minutes, in: 1...180) { Text(count(minutes, "minute")).contentTransition(.numericText(value: Double(minutes))) }
                     Hairline()
                     TextField("Calories (optional)", text: $calories).keyboardType(.numberPad)
                     if block.title != "Basketball" {
@@ -315,7 +341,8 @@ struct OutsideView: View {
 // MARK: - Workout
 
 struct WorkoutView: View {
-    var session: Session
+    /// Kept as it was at the start, so a new day or a new energy can't change it halfway
+    @State var session: Session
     var minutes: Int
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -328,16 +355,19 @@ struct WorkoutView: View {
     @State private var restLeft = 0.0
     @State private var over = false
     @State private var hurt = false
+    @State private var leaving = false
     @State private var began = Date()
     private let restTime = 60.0
     private let beat = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     private var step: Step { session.steps[at] }
+    private var done: Int { logs.values.reduce(0) { $0 + $1.count } }
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                CloseButton { dismiss() }
+                // Sets you already did aren't thrown away without asking
+                CloseButton { if logs.isEmpty { dismiss() } else { leaving = true } }
                 Spacer()
                 if !over { Button("Something hurts") { hurt = true }.foregroundStyle(.white).buttonStyle(.glass).controlSize(.large) }
             }
@@ -350,13 +380,18 @@ struct WorkoutView: View {
         .onReceive(beat) { _ in
             guard let restEnds else { return }
             restLeft = max(0, restEnds.timeIntervalSinceNow)
-            if restLeft == 0 { self.restEnds = nil; Feel.timerEnd(store.data) }
+            if restLeft == 0 { withAnimation { self.restEnds = nil }; Feel.timerEnd(store.data) }
         }
         .alert("Stop here for today", isPresented: $hurt) {
-            Button("End workout") { withAnimation { over = true } }
+            Button("End workout") { withAnimation { restEnds = nil; over = true } }
             Button("I'm fine, go back", role: .cancel) {}
         } message: {
             Text("Pain, dizziness or trouble breathing means stop. Tell a parent or coach, and get help right away if it's bad or doesn't go away.")
+        }
+        .alert("Save this workout?", isPresented: $leaving) {
+            Button("Save \(count(done, "set"))") { save(0) }
+            Button("Don't save", role: .destructive) { dismiss() }
+            Button("Go back", role: .cancel) {}
         }
     }
 
@@ -386,7 +421,7 @@ struct WorkoutView: View {
         } else {
             VStack(spacing: 12) {
                 Stepper(value: $reps, in: 0...100) {
-                    Text("\(reps) " + (step.exercise.seconds ? "seconds" : "reps")).font(.title3.weight(.semibold)).contentTransition(.numericText(value: Double(reps)))
+                    Text(count(reps, step.exercise.seconds ? "second" : "rep")).font(.title3.weight(.semibold)).contentTransition(.numericText(value: Double(reps)))
                 }
                 if step.exercise.weight > 0 {
                     Hairline()
@@ -403,12 +438,11 @@ struct WorkoutView: View {
     }
 
     @ViewBuilder private var summary: some View {
-        let count = logs.values.reduce(0) { $0 + $1.count }
         Spacer()
-        Text(count == 0 ? "Stopped" : "Done").font(.display(72, .medium))
-        Text(count == 1 ? "1 set logged." : "\(count) sets logged.").foregroundStyle(Ink.soft)
+        Text(done == 0 ? "Stopped" : "Done").font(.display(72, .medium))
+        Text(count(done, "set") + " logged.").foregroundStyle(Ink.soft)
         Spacer()
-        if count == 0 {
+        if done == 0 {
             BigButton("Close") { dismiss() }
         } else {
             Text("How did that feel?").font(.title3.weight(.medium))
@@ -443,7 +477,7 @@ struct WorkoutView: View {
         }
         store.data = d
         let spent = min(90, max(1, Int(Date().timeIntervalSince(began) / 60)))
-        store.finish(.workout, minutes: spent, xp: logs.values.reduce(0) { $0 + $1.count } * 6)
+        store.finish(.workout, minutes: spent, xp: done * 6)
         dismiss()
     }
 }

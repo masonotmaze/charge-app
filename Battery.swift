@@ -216,9 +216,18 @@ struct BatteryControl: View {
                             .updating($held) { _, on, _ in on = true }
                             .onChanged { g in
                                 let at = (g.location.x - inset) / full * 100
+                                // Until the finger goes sideways it could be scrolling the page, so the energy waits
+                                if grab == nil, abs(g.translation.width) < 4 || abs(g.translation.height) > abs(g.translation.width) { return }
                                 // Grabbing near the edge keeps the same distance to it, tapping elsewhere glides there.
                                 if grab == nil { grab = abs(at - motion.line) < 14 ? motion.line - at : 0 }
                                 motion.move(to: at + (grab ?? 0))
+                            }
+                            .onEnded { g in
+                                // A tap. This isn't called when scrolling took the touch away.
+                                guard grab == nil, abs(g.translation.width) < 4, abs(g.translation.height) < 10 else { return }
+                                let at = (g.location.x - inset) / full * 100
+                                if abs(at - motion.line) >= 14 { motion.move(to: at.rounded()) }
+                                done()
                             }
                     )
             }
@@ -229,6 +238,7 @@ struct BatteryControl: View {
         .onChange(of: held) { _, on in
             motion.hold(on)
             if on { began(); return }
+            guard grab != nil else { return }
             grab = nil
             motion.move(to: motion.line.rounded())
             done()

@@ -431,9 +431,9 @@ struct ProgressTab: View {
                 Hairline()
                 fact("Longest streak", store.bestStreak == 1 ? "1 day" : "\(store.bestStreak) days")
                 Hairline()
-                fact("Time put in, last 7 days", { let m = store.data.minutesByDay.filter { $0.key > store.today - 7 }.values.reduce(0, +); return "\(m / 60) h \(m % 60) min" }())
+                fact("Time put in, last 7 days", Day.length(store.data.minutesByDay.filter { $0.key > store.today - 7 }.values.reduce(0, +)))
                 Hairline()
-                fact("The 7 days before", { let m = store.data.minutesByDay.filter { $0.key <= store.today - 7 && $0.key > store.today - 14 }.values.reduce(0, +); return "\(m / 60) h \(m % 60) min" }())
+                fact("The 7 days before", Day.length(store.data.minutesByDay.filter { $0.key <= store.today - 7 && $0.key > store.today - 14 }.values.reduce(0, +)))
                 Hairline()
                 fact("Tasks done, last 7 days", "\(store.data.todos.filter { ($0.doneOn ?? 0) > store.today - 7 }.count)")
                 let charge = store.data.energyByDay.filter { $0.key > store.today - 7 && $0.key <= store.today }.values
@@ -457,6 +457,8 @@ struct ProgressTab: View {
                         .cornerRadius(5)
                 }
                 .chartXSelection(value: $touched)
+                // The same scale while the bars grow, so the numbers beside them stay put
+                .chartYScale(domain: 0...max(30, days.compactMap { store.data.minutesByDay[$0] }.max() ?? 0))
                 .chartXScale(domain: Day.date(store.today - 13)...Day.date(store.today + 1))
                 .chartXAxis {
                     AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true).foregroundStyle(Ink.soft) }
@@ -524,6 +526,7 @@ struct ProgressTab: View {
                     PointMark(x: .value("Workout", i + 1), y: .value("Push-ups", grown ? total : 0)).symbolSize(60)
                 }
                 .foregroundStyle(color)
+                .chartYScale(domain: 0...max(10, logs.map { $0.sets.reduce(0) { $0 + $1.reps } }.max() ?? 0))
                 .chartXAxis(.hidden)
                 .chartYAxis {
                     AxisMarks(values: .automatic(desiredCount: 3)) { _ in

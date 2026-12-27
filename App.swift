@@ -54,7 +54,8 @@ struct Root: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: tab)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A bar, not an inset: what scrolls behind the tabs fades out instead of showing through below them
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if !typing {
                 // The bar itself reaches down to the edge of the screen, like every tab bar
                 GlassTabs(tab: $tab, color: UIColor(energyColor(Double(store.data.energy)))) { Feel.pick(store.data) }
@@ -183,7 +184,8 @@ extension View {
     func cardForm() -> some View {
         scrollContentBackground(.hidden)
             .contentMargins(.horizontal, Card.side, for: .scrollContent)
-            .background { Backdrop() }
+            // Darker than behind the cards, so the headings and notes between the rows stay readable
+            .background { Backdrop().overlay(Color.black.opacity(0.35).ignoresSafeArea()) }
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.never)
             .keyboardSafe()
@@ -263,7 +265,8 @@ struct Meter: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.16))
-                Capsule().fill(color).frame(width: max(height, g.size.width * min(1, max(0, part))))
+                // Nothing done shows as empty, not as a dot
+                Capsule().fill(color).frame(width: max(height, g.size.width * min(1, max(0, part)))).opacity(part > 0 ? 1 : 0)
             }
         }
         .frame(height: height)
@@ -291,6 +294,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var photo: PhotosPickerItem?
     @State private var denied = false
+    @State private var badPhoto = false
 
     var body: some View {
         NavigationStack {
@@ -303,12 +307,15 @@ struct SettingsView: View {
                             if FileManager.default.fileExists(atPath: Backdrop.ownPhoto.path) { Text("My photo").tag("own") }
                         }
                         PhotosPicker("Use my own photo", selection: $photo, matching: .images)
+                        if badPhoto { Text("That photo didn't open. Try another one.").font(.footnote).foregroundStyle(Ink.soft) }
                     }
                     Section {
                         ForEach(1...7, id: \.self) { d in
                             Toggle(Calendar.current.weekdaySymbols[d - 1], isOn: Binding(
                                 get: { store.data.restDays.contains(d) },
                                 set: { on in if on { store.data.restDays.insert(d) } else if store.data.restDays.count > 1 { store.data.restDays.remove(d) } }))
+                                // The last one stays on
+                                .disabled(store.data.restDays == [d])
                         }
                     } header: { Text("Rest days") } footer: { Text("Stretching and an easy walk, or a shorter home workout when your battery is at 95% or more. Keep at least one, two is better: muscles grow while you rest.") }
                     Section {
@@ -339,12 +346,19 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .onChange(of: photo) { _, item in
+            guard let item else { return }
             Task {
-                guard let raw = try? await item?.loadTransferable(type: Data.self), let full = UIImage(data: raw) else { return }
+                // Ready to pick the same photo again
+                defer { photo = nil }
+                badPhoto = false
+                guard let raw = try? await item.loadTransferable(type: Data.self), let full = UIImage(data: raw) else { badPhoto = true; return }
                 let scale = min(1, 1600 / max(full.size.width, full.size.height))
                 let size = CGSize(width: full.size.width * scale, height: full.size.height * scale)
-                let small = UIGraphicsImageRenderer(size: size).image { _ in full.draw(in: CGRect(origin: .zero, size: size)) }
-                guard (try? small.jpegData(compressionQuality: 0.85)?.write(to: Backdrop.ownPhoto)) != nil else { return }
+                // One pixel per point. The screen's scale would make it nine times as large.
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in full.draw(in: CGRect(origin: .zero, size: size)) }
+                guard (try? small.jpegData(compressionQuality: 0.85)?.write(to: Backdrop.ownPhoto)) != nil else { badPhoto = true; return }
                 Backdrop.forget()
                 store.data.background = "own"
                 store.objectWillChange.send()

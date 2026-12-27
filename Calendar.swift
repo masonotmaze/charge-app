@@ -10,7 +10,7 @@ struct DateBlock: View {
     var scale = 1.0
     var body: some View {
         VStack(spacing: 0) {
-            Text(Day.name(day)).font(.display(26 * scale, .medium))
+            Text(abs(day - Day.today) < 2 ? Day.name(day) : Day.weekdayName(day)).font(.display(26 * scale, .medium))
             Text(Day.date(day).formatted(.dateTime.day())).font(.display(76 * scale)).contentTransition(.numericText(value: Double(day)))
         }
         .lineLimit(1).fixedSize()
@@ -206,8 +206,13 @@ struct MonthPage: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// The next four events. A trip of a week, or a class every day, is listed once.
+    private var next: [Event] {
+        var seen: Set<String> = []
+        let all = ((store.data.events ?? []) + store.phoneEvents.values.joined()).filter { $0.day > store.today }.sorted { ($0.day, $0.start ?? -1) < ($1.day, $1.start ?? -1) }
+        return Array(all.filter { e in e.calendar.map { seen.insert($0 + "/" + e.title).inserted } ?? true }.prefix(4))
+    }
     @ViewBuilder private func comingUp(_ color: Color) -> some View {
-        let next = ((store.data.events ?? []) + store.phoneEvents.values.joined()).filter { $0.day > store.today }.sorted { ($0.day, $0.start ?? -1) < ($1.day, $1.start ?? -1) }.prefix(4)
         if !next.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Heading(text: "Coming up")

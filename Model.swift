@@ -21,8 +21,15 @@ enum Day {
         case 0: return "Today"
         case 1: return "Tomorrow"
         case -1: return "Yesterday"
-        default: return date(day).formatted(.dateTime.weekday(.wide))
+        // A weekday alone only says enough within a week
+        case -6...6: return weekdayName(day)
+        default: return short(day)
         }
+    }
+    static func weekdayName(_ day: Int) -> String { date(day).formatted(.dateTime.weekday(.wide)) }
+    /// "45 min", "2 h", "1 h 20 min"
+    static func length(_ minutes: Int) -> String {
+        minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
     /// Minutes after midnight, as a moment on a day and back
     static func moment(_ day: Int, _ minutes: Int) -> Date {
@@ -49,8 +56,10 @@ struct Todo: Codable, Identifiable, Equatable {
     /// Minutes after midnight. Only a task with a set time has one.
     var start: Int? = nil
     var notes: String? = nil
+    /// The day it was put on by hand. A low battery doesn't push it off that day.
+    var pinned: Int? = nil
     /// Never pushed to another day by a low battery
-    func stays(on today: Int) -> Bool { important || start != nil || (due.map { $0 <= today + 1 } ?? false) }
+    func stays(on today: Int) -> Bool { important || start != nil || pinned == today || (due.map { $0 <= today + 1 } ?? false) }
 }
 
 /// Something big on the calendar. No start time means all day.
@@ -322,7 +331,7 @@ final class Store: ObservableObject {
             d.xp += 10
         } else {
             d.todos[i].doneOn = nil
-            d.todos[i].day = today
+            d.todos[i].day = max(today, d.todos[i].day)
             d.xp = max(0, d.xp - 10)
         }
         data = d
@@ -330,16 +339,24 @@ final class Store: ObservableObject {
         Reminders.update(data)
     }
     func put(_ t: Todo) {
-        if let i = data.todos.firstIndex(where: { $0.id == t.id }) { data.todos[i] = t } else { data.todos.append(t) }
+        if let i = data.todos.firstIndex(where: { $0.id == t.id }) {
+            var new = t
+            if new.day != data.todos[i].day { new.pinned = new.day }
+            data.todos[i] = new
+        } else { data.todos.append(t) }
         Reminders.update(data)
     }
     func remove(_ t: Todo) { data.todos.removeAll { $0.id == t.id }; Reminders.update(data) }
     func move(_ id: UUID, to day: Int) {
         guard let i = data.todos.firstIndex(where: { $0.id == id }) else { return }
-        data.todos[i].day = day
+        var d = data
+        d.todos[i].day = day
+        d.todos[i].pinned = day
+        data = d
     }
+    /// Homework with a set time has its own place in the day, so the homework timer takes the next one.
     var nextHomework: Todo? {
-        data.todos.filter { $0.homework && $0.doneOn == nil }.min { ($0.due ?? .max) < ($1.due ?? .max) }
+        data.todos.filter { $0.homework && $0.doneOn == nil && $0.start == nil }.min { ($0.due ?? .max) < ($1.due ?? .max) }
     }
 
     /// The homework already covered by the homework timer isn't listed or counted a second time.
@@ -383,12 +400,12 @@ final class Store: ObservableObject {
         var moved: Bool
         var end = 0
     }
-    /// Nothing an event pushes away ends later than this
+    /// The plan never runs later than this
     static let evening = 22 * 60
 
     /// Reading before school, moving after school, homework in the evening, and to-dos in what's left.
-    /// A part that an event overlaps moves to an hour after that event. If it would then end after ten in the evening,
-    /// it goes in the latest gap before the event instead. School, events and tasks with a set time never move.
+    /// A part that an event overlaps moves to an hour after that event. If it would end after ten in the evening,
+    /// it goes in the latest gap before the event, or before ten, instead. School, events and tasks with a set time never move.
     var plan: [Planned] {
         var homes: [(home: Int, room: Int, parts: [Planned.Part])] = [(7 * 60 + 30, 30, []), (16 * 60, 60, []), (20 * 60, 120, [])]
         for b in blocks {
@@ -423,9 +440,9 @@ final class Store: ObservableObject {
                     } else { break }
                 }
                 var start: Int? = at
-                if let before, at + long > Self.evening {
+                if at + long > Self.evening {
                     let first = school ? School.ends : 7 * 60 + 30
-                    start = stride(from: before - long, through: first, by: -5).first { s in !(events + taken).contains { $0.overlaps(s..<s + long) } }
+                    start = stride(from: min(before ?? Self.evening, Self.evening) - long, through: first, by: -5).first { s in !(events + taken).contains { $0.overlaps(s..<s + long) } }
                 }
                 let moved = start != next
                 if !moved { next += long }

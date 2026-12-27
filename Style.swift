@@ -61,6 +61,9 @@ struct CloseButton: View {
     }
 }
 
+/// "1 minute", "2 minutes"
+func count(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) " + (n == 1 ? one : many ?? one + "s") }
+
 /// Minutes where only the number rolls and nothing wraps
 struct Minutes: View {
     var value: Int

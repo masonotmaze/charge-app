@@ -4,11 +4,39 @@ on:
   workflow_dispatch:
     inputs:
       try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
+      buttons: { description: Only press every button in the iPhone simulator and check the planning rules, type: boolean, default: false }
 permissions:
   contents: read
   checks: write # for the small copies of the screenshots
 jobs:
+  buttons:
+    if: inputs.buttons
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install --quiet xcodegen && cd Tests && xcodegen
+      - name: Press the buttons
+        run: |
+          ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
+          set -o pipefail
+          xcodebuild test -project Tests/Charge.xcodeproj -scheme Charge -destination "id=$ID" -derivedDataPath build/tests CODE_SIGNING_ALLOWED=YES > build-test.log 2>&1 || FAILED=1
+          grep -E "^Test Case .*(passed|failed)" build-test.log | sed -E "s/^Test Case '-\[[A-Za-z]+\.([^]]+)\]' /\1 /" > results.txt || true
+          grep -E '\.swift:[0-9]+:([0-9]+:)? error' build-test.log | sort -u | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' >> results.txt || true
+          [ -s results.txt ] || tail -40 build-test.log > results.txt
+          cat results.txt; exit ${FAILED:-0}
+      - name: Results and pictures on the run's Buttons check
+        if: ${{ !cancelled() }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          CHECK=$(jq -n --rawfile r results.txt --arg s "$GITHUB_SHA" '{name:"Buttons",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"Buttons",summary:$r[0:60000]}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
+          for f in /tmp/charge-shots/*.png; do
+            sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
+            jq -n --rawfile r results.txt --arg n "$(basename "$f" .png)" --rawfile b <(base64 -i small.jpg | tr -d '\n') '{output:{title:"Buttons",summary:$r[0:60000],annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > note.json
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input note.json --jq .output.annotations_count || echo "$f was too big"
+          done
   ipa:
+    if: ${{ !inputs.buttons }}
     runs-on: macos-26
     timeout-minutes: 25
     steps:

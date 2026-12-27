@@ -26,14 +26,15 @@ struct TodayView: View {
             case .study: evening.entries.append(.block(b)); evening.room -= b.minutes
             }
         }
-        for t in store.extras {
+        for t in store.extras where t.start == nil {
             if t.minutes <= morning.room { morning.entries.append(.todo(t)); morning.room -= t.minutes }
             else if t.minutes <= after.room { after.entries.append(.todo(t)); after.room -= t.minutes }
             else { evening.entries.append(.todo(t)); evening.room -= t.minutes }
         }
         var all = [morning, after, evening]
-        if School.on(store.today) == .school { all.append(Slot(id: "School", start: School.starts, entries: [.school])) }
+        if School.on(store.today) == .school { all.append(Slot(id: "School", start: store.schoolStarts(store.today), entries: [.school])) }
         for e in store.events(on: store.today) { all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, entries: [.event(e)])) }
+        for t in store.extras { if let at = t.start { all.append(Slot(id: t.id.uuidString, start: at, entries: [.todo(t)])) } }
         return all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
     }
 
@@ -271,7 +272,7 @@ struct OutsideView: View {
         }
     }
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 CloseButton { dismiss() }
                 Text(block.title).font(.display(48))

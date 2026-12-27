@@ -50,27 +50,27 @@ struct Root: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = true } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
+        .scrollIndicators(.never)
         .tint(energyColor(Double(store.data.energy)))
     }
 
     @ViewBuilder private func screen(_ i: Int) -> some View {
         switch i {
         case 0: TodayView()
-        case 1: TodoView()
-        case 2: WeekView()
-        case 3: BetterView()
-        case 4: ProgressTab(active: tab == 4)
-        default: XPTab(active: tab == 5)
+        case 1: WeekView()
+        case 2: BetterView()
+        case 3: ProgressTab(active: tab == 3)
+        default: XPTab(active: tab == 4)
         }
     }
 }
 
-/// Six tabs in one row. The system's bar hides everything after the fourth behind "More" once there are six.
+/// The row of tabs at the bottom
 struct TabBar: View {
     @EnvironmentObject private var store: Store
     @Binding var tab: Int
     @Namespace private var space
-    static let items = [("Today", "battery.75percent"), ("To-Do", "checklist"), ("Week", "calendar"),
+    static let items = [("Today", "battery.75percent"), ("Week", "calendar"),
                         ("Better", "mountain.2"), ("Progress", "chart.bar"), ("XP", "trophy")]
 
     var body: some View {
@@ -143,7 +143,7 @@ struct Screen<Content: View>: View {
     var title: String?
     @ViewBuilder var content: Content
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
                 if let title { Text(title).font(.display(38)).padding(.top, 8) }
                 content

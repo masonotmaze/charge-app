@@ -26,12 +26,13 @@ struct DayPage: View {
     var zoom: Double
     /// Where the date sits in Week, if that day is on it
     var from: CGRect?
+    var editTask: (Todo) -> Void
+    var editEvent: (Event) -> Void
     var ready: () -> Void
     var close: () -> Void
     @State private var home: CGRect?
     @State private var month = Date()
     @State private var forward = true
-    @State private var editing: Event?
     @Namespace private var space
     private let cal = Calendar.current
 
@@ -52,16 +53,11 @@ struct DayPage: View {
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         let shift = 1 - zoom
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(spacing: 20) {
                 HStack {
                     CloseButton(action: close)
                     Spacer()
-                    Button { editing = Event(day: picked) } label: {
-                        Label("Big event", systemImage: "plus").font(.headline).padding(.horizontal, 16).frame(height: 44)
-                    }
-                    .buttonStyle(Press())
-                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
                 .opacity(zoom)
                 // The date flies here from its place in the week
@@ -78,7 +74,8 @@ struct DayPage: View {
                     }
                     .zIndex(1)
                 VStack(spacing: 20) {
-                    dayPanel(color)
+                    anyTime
+                    HoursView(day: picked, color: color, editTask: editTask, editEvent: editEvent)
                     HStack {
                         Text(month.formatted(.dateTime.month(.wide).year())).font(.display(28))
                             .lineLimit(1).minimumScaleFactor(0.7)
@@ -94,10 +91,9 @@ struct DayPage: View {
                 .offset(y: flight.height * 0.5 * shift)
                 .opacity(zoom)
             }
-            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 28)
+            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 84)
         }
         .onAppear { month = Day.date(picked) }
-        .sheet(item: $editing) { EventEditor(event: $0) }
     }
     /// How far the date is from its place in the week
     private var flight: CGSize {
@@ -170,24 +166,24 @@ struct DayPage: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func dayPanel(_ color: Color) -> some View {
-        let events = store.events(on: picked), tasks = store.todos(on: picked)
-        return VStack(alignment: .leading, spacing: 12) {
+    /// School or the reason there's none, then everything without a set time
+    private var anyTime: some View {
+        VStack(alignment: .leading, spacing: 12) {
             SchoolLine(day: picked)
-            ForEach(events) { e in
-                Hairline()
-                EventRow(event: e, color: color) { editing = e }
+            if School.on(picked) == .school {
+                Toggle("Late start, \(Day.clock(School.lateStart))", isOn: Binding(get: { store.isLate(picked) }, set: { on in
+                    withAnimation(.smooth(duration: 0.35)) { store.setLate(picked, on) }
+                    Feel.pick(store.data)
+                }))
             }
-            ForEach(tasks) { t in
+            ForEach(store.events(on: picked).filter { $0.start == nil }) { e in
                 Hairline()
-                HStack(alignment: .firstTextBaseline) {
-                    Text(t.title).strikethrough(t.doneOn != nil)
-                    Spacer(minLength: 10)
-                    Minutes(value: t.minutes).foregroundStyle(Ink.soft)
-                }
+                EventRow(event: e, color: energyColor(Double(store.data.energy))) { editEvent(e) }
             }
-            Hairline()
-            Button("Add a big event") { editing = Event(day: picked) }.frame(minHeight: 32)
+            ForEach(store.todos(on: picked).filter { $0.start == nil }) { t in
+                Hairline()
+                TodoRow(todo: t) { editTask(t) }
+            }
         }
         .panel()
     }
@@ -221,11 +217,12 @@ struct DayPage: View {
 
 /// School hours, or why there's no school
 struct SchoolLine: View {
+    @EnvironmentObject private var store: Store
     var day: Int
     var centered = false
     var body: some View {
         switch School.on(day) {
-        case .school: line("School", "\(Day.clock(School.starts)) to \(Day.clock(School.ends))")
+        case .school: line("School", "\(Day.clock(store.schoolStarts(day))) to \(Day.clock(School.ends))")
         case .off(let why): line(why, "No school")
         case .weekend: line("Weekend", "No school")
         case .unknown: line("No school dates", "")
@@ -269,16 +266,23 @@ struct EventEditor: View {
         NavigationStack {
             Form {
                 TextField("What's happening?", text: $event.title)
-                DatePicker("Day", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
-                Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60 }))
+                DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
+                Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
                 if let start = event.start {
-                    DatePicker("Time", selection: Binding(get: { Day.moment(event.day, start) }, set: { event.start = Day.minute($0) }), displayedComponents: .hourAndMinute)
+                    DatePicker("Starts", selection: Binding(get: { Day.moment(event.day, start) }, set: { now in
+                        let length = max(15, (event.end ?? start + 60) - start), at = Day.minute(now)
+                        event.start = at
+                        event.end = min(24 * 60 - 1, at + length)
+                    }), displayedComponents: .hourAndMinute)
+                    DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
+                               in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
                 }
+                TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
                 if exists {
                     Button("Delete", role: .destructive) { withAnimation { store.data.events?.removeAll { $0.id == event.id } }; dismiss() }
                 }
             }
-            .navigationTitle(exists ? "Edit event" : "Big event")
+            .navigationTitle(exists ? "Edit event" : "New event")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -295,5 +299,212 @@ struct EventEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Hour by hour
+
+struct HoursView: View {
+    @EnvironmentObject private var store: Store
+    var day: Int
+    var color: Color
+    var editTask: (Todo) -> Void
+    var editEvent: (Event) -> Void
+    private let tall = 64.0, gutter = 58.0
+
+    private struct Item: Identifiable {
+        enum Look { case school, plan, task, event }
+        var id: String, title: String, start: Int, end: Int, look: Look
+        var note: String? = nil
+        var done = false
+        var column = 0, columns = 1
+        var edit: (() -> Void)? = nil
+        /// Short things still get room for their name
+        var bottom: Int { max(end, start + 26) }
+    }
+
+    private var items: [Item] {
+        var list: [Item] = []
+        if School.on(day) == .school {
+            let lunch = School.lunch
+            list.append(Item(id: "am", title: "Morning classes", start: store.schoolStarts(day), end: lunch.start, look: .school))
+            list.append(Item(id: "lunch", title: "Lunch", start: lunch.start, end: lunch.end, look: .plan))
+            list.append(Item(id: "pm", title: "Afternoon classes", start: lunch.end, end: School.ends, look: .school))
+        }
+        if day == store.today {
+            // The same times as in Today: read before school, move after it, study in the evening
+            var after = 16 * 60
+            for b in store.blocks {
+                var at = b.kind == .read ? 7 * 60 + 30 : 20 * 60
+                if b.kind == .workout || b.kind == .outside { at = after; after += max(26, b.minutes) }
+                list.append(Item(id: b.id, title: b.title, start: at, end: at + b.minutes, look: .plan, done: store.isDone(b)))
+            }
+        }
+        for t in store.todos(on: day) {
+            guard let at = t.start else { continue }
+            list.append(Item(id: t.id.uuidString, title: t.title, start: at, end: at + t.minutes, look: .task, note: t.notes, done: t.doneOn != nil) { editTask(t) })
+        }
+        for e in store.events(on: day) {
+            guard let at = e.start else { continue }
+            list.append(Item(id: e.id.uuidString, title: e.title, start: at, end: e.end ?? at + 60, look: .event, note: e.notes) { editEvent(e) })
+        }
+        return Self.sideBySide(list)
+    }
+    /// Things at the same time share the width
+    private static func sideBySide(_ list: [Item]) -> [Item] {
+        var out = list.sorted { ($0.start, $1.end) < ($1.start, $0.end) }
+        var from = 0
+        while from < out.count {
+            var to = from, last = 0, ends: [Int] = []
+            while to < out.count, to == from || out[to].start < last {
+                let free = ends.firstIndex { $0 <= out[to].start }
+                if let free { ends[free] = out[to].bottom } else { ends.append(out[to].bottom) }
+                out[to].column = free ?? ends.count - 1
+                last = max(last, out[to].bottom)
+                to += 1
+            }
+            for i in from..<to { out[i].columns = ends.count }
+            from = to
+        }
+        return out
+    }
+
+    var body: some View {
+        let items = items
+        let first = min(7, (items.map(\.start).min() ?? 7 * 60) / 60)
+        let last = min(24, max(22, ((items.map(\.bottom).max() ?? 0) + 59) / 60))
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(first..<last, id: \.self) { h in
+                    // Tapping an empty hour starts an event there
+                    Button { editEvent(Event(day: day, start: h * 60, end: min(24 * 60 - 1, h * 60 + 60))) } label: {
+                        HStack(alignment: .top, spacing: 0) {
+                            Text(Day.moment(day, h * 60).formatted(.dateTime.hour())).font(.caption.weight(.medium)).foregroundStyle(Ink.soft)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .frame(width: gutter - 8, alignment: .leading)
+                            Hairline().padding(.top, 7)
+                        }
+                        .frame(height: tall, alignment: .top)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(Press())
+                    .accessibilityLabel("Add an event at \(Day.clock(h * 60))")
+                }
+            }
+            GeometryReader { g in
+                let wide = max(0, g.size.width - gutter)
+                ForEach(items) { i in
+                    let each = wide / Double(i.columns)
+                    block(i)
+                        .frame(width: max(0, each - 3), height: Double(i.bottom - i.start) / 60 * tall - 3)
+                        .offset(x: gutter + each * Double(i.column), y: y(i.start, first))
+                        .transition(.opacity)
+                }
+                if day == store.today {
+                    TimelineView(.everyMinute) { clock in
+                        let now = Day.minute(clock.date)
+                        if now >= first * 60, now < last * 60 {
+                            HStack(spacing: 0) {
+                                Circle().frame(width: 9, height: 9)
+                                Capsule().frame(height: 2)
+                            }
+                            .foregroundStyle(.white)
+                            .offset(x: gutter - 9, y: y(now, first) - 4.5)
+                            .frame(width: wide + 9)
+                        }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        }
+        .panel()
+    }
+    private func y(_ minute: Int, _ first: Int) -> Double { Double(minute - first * 60) / 60 * tall + 7 }
+
+    @ViewBuilder private func block(_ i: Item) -> some View {
+        let dark = i.look == .event || i.look == .task
+        let face = VStack(alignment: .leading, spacing: 1) {
+            Text(i.title).font(.subheadline.weight(.semibold)).strikethrough(i.done).lineLimit(1)
+            if i.end - i.start >= 45 {
+                Text("\(Day.clock(i.start)) to \(Day.clock(i.end))").font(.caption).lineLimit(1).opacity(0.8)
+                if let note = i.note { Text(note).font(.caption).lineLimit(2).opacity(0.8) }
+            }
+        }
+        .minimumScaleFactor(0.8)
+        .foregroundStyle(dark ? Ink.dark : .white)
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(fill(i.look)))
+        .clipShape(.rect(cornerRadius: 10))
+        .opacity(i.done ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(i.title), \(Day.clock(i.start)) to \(Day.clock(i.end))")
+        if let edit = i.edit { Button(action: edit) { face }.buttonStyle(Press()) } else { face }
+    }
+    private func fill(_ look: Item.Look) -> Color {
+        switch look {
+        case .school: return .white.opacity(0.16)
+        case .plan: return color.opacity(0.32)
+        case .task: return color.mix(with: .white, by: 0.45)
+        case .event: return color
+        }
+    }
+}
+
+// MARK: - The green plus
+
+/// A small plus that opens into a second dock above the tabs
+struct AddDock: View {
+    enum Kind: CaseIterable {
+        case todo, task, event
+        var name: String { switch self { case .todo: return "To-do"; case .task: return "Task"; case .event: return "Event" } }
+        var icon: String { switch self { case .todo: return "checklist"; case .task: return "clock"; case .event: return "calendar" } }
+    }
+    @EnvironmentObject private var store: Store
+    @State private var open = false
+    var pick: (Kind) -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if open {
+                // A tap anywhere else closes it
+                Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { flip() }.accessibilityHidden(true)
+            }
+            HStack(spacing: 0) {
+                if open {
+                    ForEach(Kind.allCases, id: \.self) { k in
+                        Button { flip(); pick(k) } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: k.icon).font(.system(size: 18, weight: .medium)).frame(height: 22)
+                                Text(k.name).font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 50)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(Press())
+                        .accessibilityLabel("Add \(k.name.lowercased())")
+                    }
+                    .transition(.blurReplace)
+                }
+                Button(action: flip) {
+                    Image(systemName: "plus").font(.system(size: 20, weight: .bold)).foregroundStyle(Ink.dark)
+                        .rotationEffect(.degrees(open ? 45 : 0))
+                        .frame(width: 46, height: 46)
+                        .background(Circle().fill(energyColor(100)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(open ? "Close" : "Add")
+            }
+            .padding(5)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, 14).padding(.bottom, 4)
+        }
+    }
+    private func flip() {
+        Feel.pick(store.data)
+        withAnimation(.spring(duration: 0.42, bounce: 0.16)) { open.toggle() }
     }
 }

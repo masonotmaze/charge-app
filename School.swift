@@ -5,6 +5,9 @@ import Foundation
 /// Add the next year's dates here when the board publishes them.
 enum School {
     static let starts = 9 * 60, ends = 15 * 60 + 15
+    /// Late start days are marked by hand on the day's page
+    static let lateStart = 9 * 60 + 55
+    static let lunch = (start: 11 * 60 + 45, end: 12 * 60 + 35)
 
     enum Status: Equatable { case school, off(String), weekend, unknown }
 

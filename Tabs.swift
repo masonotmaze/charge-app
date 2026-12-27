@@ -1,14 +1,15 @@
 import SwiftUI
 import Charts
 
-// MARK: - To-Do
+// MARK: - Tasks
 
 struct TodoRow: View {
     @EnvironmentObject private var store: Store
     var todo: Todo
     var edit: () -> Void
     private var note: String {
-        var parts = ["\(todo.minutes) min"]
+        var parts = todo.start.map { [Day.clock($0)] } ?? []
+        parts.append("\(todo.minutes) min")
         if let due = todo.due { parts.append(due < store.today ? "overdue" : "due " + Day.name(due).lowercasedIfRelative) }
         if todo.important { parts.append("important") }
         if store.wasMoved(todo) { parts.append("moved from today") }
@@ -41,57 +42,6 @@ struct TodoRow: View {
     }
 }
 
-struct TodoView: View {
-    @EnvironmentObject private var store: Store
-    @State private var text = ""
-    @State private var editing: Todo?
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        Screen(title: "To-Do") {
-            HStack(spacing: 10) {
-                TextField("Add a task", text: $text, prompt: Text("Add a task for today").foregroundStyle(Ink.soft))
-                    .focused($typing).submitLabel(.done).onSubmit(add)
-                    .padding(.horizontal, 18).frame(height: 50)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                Button { if text.isEmpty { editing = Todo(day: store.today, homework: true) } else { add() } } label: {
-                    Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 50, height: 50)
-                }
-                .buttonStyle(Press())
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(text.isEmpty ? "New homework" : "Add")
-            }
-            let today = store.todos(on: store.today)
-            let open = today.filter { $0.doneOn == nil }, done = today.filter { $0.doneOn != nil }
-            let later = (1...60).flatMap { store.todos(on: store.today + $0) }.filter { $0.doneOn == nil }
-            list("Today", open, empty: "Nothing left today. Type a task above, or tap plus for homework with a due date.")
-            if !later.isEmpty { list("Later", later, empty: "") }
-            if !done.isEmpty { list("Done today", done, empty: "") }
-        }
-        .sheet(item: $editing) { TodoEditor(todo: $0) }
-    }
-
-    private func list(_ title: String, _ items: [Todo], empty: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Heading(text: title, side: items.isEmpty ? "" : "\(items.reduce(0) { $0 + $1.minutes }) min")
-            if items.isEmpty { Text(empty).foregroundStyle(Ink.soft) }
-            ForEach(items) { t in
-                Hairline()
-                TodoRow(todo: t) { editing = t }
-            }
-        }
-        .panel()
-    }
-    private func add() {
-        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        withAnimation(.spring(duration: 0.4)) { store.put(Todo(title: title, day: store.today)) }
-        text = ""
-        typing = true
-        Feel.tap(store.data)
-    }
-}
-
 struct TodoEditor: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -102,9 +52,14 @@ struct TodoEditor: View {
         NavigationStack {
             Form {
                 TextField("What is it?", text: $todo.title)
+                DatePicker("Date", selection: Binding(get: { Day.date(todo.day) }, set: { todo.day = Day.index($0) }), displayedComponents: .date)
+                Toggle("Set a time", isOn: Binding(get: { todo.start != nil }, set: { todo.start = $0 ? 17 * 60 : nil }))
+                if let start = todo.start {
+                    DatePicker("Time", selection: Binding(get: { Day.moment(todo.day, start) }, set: { todo.start = Day.minute($0) }), displayedComponents: .hourAndMinute)
+                }
+                TextField("Notes", text: Binding(get: { todo.notes ?? "" }, set: { todo.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
                 Toggle("Homework", isOn: $todo.homework)
                 Stepper("\(todo.minutes) minutes", value: $todo.minutes, in: 5...180, step: 5)
-                DatePicker("Do it on", selection: Binding(get: { Day.date(todo.day) }, set: { todo.day = Day.index($0) }), displayedComponents: .date)
                 Toggle("Has a due date", isOn: Binding(get: { todo.due != nil }, set: { todo.due = $0 ? store.today + 1 : nil }))
                 if todo.due != nil {
                     DatePicker("Due", selection: Binding(get: { Day.date(todo.due ?? store.today) }, set: { todo.due = Day.index($0) }), displayedComponents: .date)
@@ -112,7 +67,7 @@ struct TodoEditor: View {
                 Section { Toggle("Important", isOn: $todo.important) } footer: { Text("Important things, and anything due tomorrow, stay on today even when your battery is low.") }
                 if exists { Button("Delete", role: .destructive) { store.remove(todo); dismiss() } }
             }
-            .navigationTitle(exists ? "Edit" : "New")
+            .navigationTitle(exists ? "Edit" : todo.start == nil ? "New to-do" : "New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -153,8 +108,10 @@ struct WeekView: View {
                 .padding(.horizontal, 10)
                 .panel(30)
                 .padding(.horizontal, 6)
+                later
                 Text("Tap a day to zoom in. Hold a task to drag it to another day.")
                     .font(.footnote).foregroundStyle(Ink.soft).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                    .padding(.bottom, 56)
             }
             .scaleEffect(1 + 0.12 * zoom)
             .opacity(1 - zoom)
@@ -162,12 +119,40 @@ struct WeekView: View {
             .accessibilityHidden(open != nil)
             if open != nil {
                 DayPage(picked: Binding(get: { open ?? store.today }, set: { open = $0 }), zoom: zoom, from: from,
+                        editTask: { editing = $0 }, editEvent: { event = $0 },
                         ready: { withAnimation(calm ? .linear(duration: 0.15) : .smooth(duration: 0.55)) { zoom = 1 } }, close: close)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            AddDock { kind in
+                let day = open ?? store.today
+                switch kind {
+                case .todo: editing = Todo(day: day)
+                case .task: editing = Todo(day: day, start: 17 * 60)
+                case .event: event = Event(day: day, start: 17 * 60, end: 18 * 60)
+                }
             }
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
         .sheet(item: $event) { EventEditor(event: $0) }
         .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { show(store.today + 2) } }
+    }
+
+    /// Open tasks after the seven days above
+    @ViewBuilder private var later: some View {
+        let items = store.data.todos.filter { $0.doneOn == nil && $0.day > store.today + 6 }.sorted { $0.day < $1.day }
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Heading(text: "Later")
+                ForEach(items) { t in
+                    Hairline()
+                    Text(Day.date(t.day).formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.footnote).foregroundStyle(Ink.soft)
+                    TodoRow(todo: t) { editing = t }
+                }
+            }
+            .panel(30)
+            .padding(.horizontal, 6)
+        }
     }
 
     private func show(_ day: Int) {
@@ -398,11 +383,21 @@ struct ProgressTab: View {
             VStack(alignment: .leading, spacing: 12) {
                 fact("Streak", store.streak == 1 ? "1 day" : "\(store.streak) days")
                 Hairline()
-                fact("Most push-ups in a workout", "\(store.bestPushUps)")
+                fact("Longest streak", store.bestStreak == 1 ? "1 day" : "\(store.bestStreak) days")
                 Hairline()
                 fact("Time put in, last 7 days", { let m = store.data.minutesByDay.filter { $0.key > store.today - 7 }.values.reduce(0, +); return "\(m / 60) h \(m % 60) min" }())
+                Hairline()
+                fact("The 7 days before", { let m = store.data.minutesByDay.filter { $0.key <= store.today - 7 && $0.key > store.today - 14 }.values.reduce(0, +); return "\(m / 60) h \(m % 60) min" }())
+                Hairline()
+                fact("Tasks done, last 7 days", "\(store.data.todos.filter { ($0.doneOn ?? 0) > store.today - 7 }.count)")
+                let charge = store.data.energyByDay.filter { $0.key > store.today - 7 && $0.key <= store.today }.values
+                if !charge.isEmpty {
+                    Hairline()
+                    fact("Average battery, last 7 days", "\(charge.reduce(0, +) / charge.count)%")
+                }
             }
             .panel()
+            keptUp
 
             VStack(alignment: .leading, spacing: 12) {
                 let picked = touched.map(Day.index)
@@ -432,6 +427,7 @@ struct ProgressTab: View {
             }
             .panel()
 
+            pushUps
             VStack(alignment: .leading, spacing: 12) {
                 Heading(text: "Runs, walks and basketball")
                 if store.data.outside.isEmpty { Text("Nothing logged yet.").foregroundStyle(Ink.soft) }
@@ -449,6 +445,50 @@ struct ProgressTab: View {
         .onChange(of: active, initial: true) { _, on in
             if on { withAnimation(.smooth(duration: 0.8)) { grown = true } } else { grown = false }
         }
+    }
+    /// On how many of the last seven days you did each thing
+    private var keptUp: some View {
+        let week = (store.today - 6)...store.today, color = energyColor(Double(store.data.energy))
+        let kinds: [(String, BlockKind)] = [("Reading", .read), ("Workout", .workout), ("Outside", .outside), ("Studying", .study)]
+        let rows = kinds.map { name, kind in (name, week.filter { store.data.finished[$0]?.contains(kind.rawValue) ?? false }.count) }
+            + store.data.habits.map { h in (h.title, week.filter { h.days.contains($0) }.count) }
+        return VStack(alignment: .leading, spacing: 14) {
+            Heading(text: "What you kept up", side: "Last 7 days")
+            ForEach(rows.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Text(rows[i].0); Spacer(minLength: 10); Text("\(rows[i].1) of 7").foregroundStyle(Ink.soft) }
+                    Meter(part: grown ? Double(rows[i].1) / 7 : 0, color: color, height: 8)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .panel()
+    }
+    private var pushUps: some View {
+        let logs = Array(store.data.exercises.filter { $0.exercise == "pushup" && !$0.sets.isEmpty }.suffix(12)), color = energyColor(Double(store.data.energy))
+        return VStack(alignment: .leading, spacing: 12) {
+            Heading(text: "Push-ups per workout", side: logs.isEmpty ? "" : "Best \(store.bestPushUps)")
+            if logs.count < 2 {
+                Text("Your line starts after two workouts with push-ups.").foregroundStyle(Ink.soft)
+            } else {
+                Chart(Array(logs.enumerated()), id: \.element.id) { i, log in
+                    let total = log.sets.reduce(0) { $0 + $1.reps }
+                    LineMark(x: .value("Workout", i + 1), y: .value("Push-ups", grown ? total : 0)).interpolationMethod(.monotone)
+                        .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                    PointMark(x: .value("Workout", i + 1), y: .value("Push-ups", grown ? total : 0)).symbolSize(60)
+                }
+                .foregroundStyle(color)
+                .chartXAxis(.hidden)
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                        AxisGridLine().foregroundStyle(Ink.line)
+                        AxisValueLabel().foregroundStyle(Ink.soft)
+                    }
+                }
+                .frame(height: 140)
+            }
+        }
+        .panel()
     }
     private func fact(_ name: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {

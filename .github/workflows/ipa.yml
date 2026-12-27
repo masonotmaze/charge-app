@@ -30,12 +30,11 @@ jobs:
           shot today-100 -energy 100
           shot today-59 -energy 59
           shot today-15 -energy 15
-          shot todo -tab 1
-          shot week -tab 2 -energy 45
-          shot month -tab 2 -open month
-          shot better -tab 3
-          shot progress -tab 4
-          shot xp -tab 5
+          shot week -tab 1 -energy 45
+          shot day -tab 1 -open month
+          shot better -tab 2
+          shot progress -tab 3
+          shot xp -tab 4
           for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
           xcrun simctl ui "$ID" content_size accessibility-large

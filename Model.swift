@@ -46,8 +46,11 @@ struct Todo: Codable, Identifiable, Equatable {
     var homework = false
     var important = false
     var doneOn: Int? = nil
+    /// Minutes after midnight. Only a task with a set time has one.
+    var start: Int? = nil
+    var notes: String? = nil
     /// Never pushed to another day by a low battery
-    func stays(on today: Int) -> Bool { important || (due.map { $0 <= today + 1 } ?? false) }
+    func stays(on today: Int) -> Bool { important || start != nil || (due.map { $0 <= today + 1 } ?? false) }
 }
 
 /// Something big on the calendar. No start time means all day.
@@ -56,6 +59,8 @@ struct Event: Codable, Identifiable, Equatable {
     var title = ""
     var day = Day.today
     var start: Int? = nil
+    var end: Int? = nil
+    var notes: String? = nil
 }
 
 struct Habit: Codable, Identifiable, Equatable {
@@ -116,6 +121,8 @@ struct SavedData: Codable {
     /// Optional, so data saved before this existed still opens
     var xpByDay: [Int: Int]? = nil
     var events: [Event]? = nil
+    /// School days marked as a late start
+    var lateDays: Set<Int>? = nil
     var restDays: Set<Int> = [1, 4]
     var maxWeight = 10
     var sound = true
@@ -291,6 +298,13 @@ final class Store: ObservableObject {
             return where_[t.id] == day
         }
     }
+    func isLate(_ day: Int) -> Bool { data.lateDays?.contains(day) ?? false }
+    func schoolStarts(_ day: Int) -> Int { isLate(day) ? School.lateStart : School.starts }
+    func setLate(_ day: Int, _ on: Bool) {
+        var days = data.lateDays ?? []
+        if on { days.insert(day) } else { days.remove(day) }
+        data.lateDays = days
+    }
     func events(on day: Int) -> [Event] {
         (data.events ?? []).filter { $0.day == day }.sorted { ($0.start ?? -1) < ($1.start ?? -1) }
     }
@@ -384,6 +398,15 @@ final class Store: ObservableObject {
         while !(data.finished[d]?.isEmpty ?? true) { n += 1; d -= 1 }
         return n
     }
+    var bestStreak: Int {
+        var best = 0, run = 0, before = -1_000_000
+        for d in data.finished.filter({ !$0.value.isEmpty }).keys.sorted() {
+            run = d - 1 == before ? run + 1 : 1
+            before = d
+            best = max(best, run)
+        }
+        return best
+    }
     var bestPushUps: Int {
         data.exercises.filter { $0.exercise == "pushup" }.map { $0.sets.reduce(0) { $0 + $1.reps } }.max() ?? 0
     }
@@ -404,6 +427,7 @@ final class Store: ObservableObject {
             Todo(title: "Science vocab cards", minutes: 15, due: t + 3, homework: true),
             Todo(title: "Laundry", minutes: 15),
             Todo(title: "Pack gym bag", minutes: 5),
+            Todo(title: "Call grandma", minutes: 20, day: t + 1, start: 18 * 60),
             Todo(title: "History essay outline", minutes: 30, day: t + 2, due: t + 5, homework: true),
         ]
         for i in 1...12 {
@@ -413,7 +437,7 @@ final class Store: ObservableObject {
         }
         d.xp = 640
         d.xpByDay = [t: 45]
-        d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
+        d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60, end: 18 * 60 + 30, notes: "Bring both shoes"), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
         d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),

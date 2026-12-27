@@ -130,6 +130,7 @@ final class Health: ObservableObject {
             trouble = error.localizedDescription.contains("entitlement")
                 ? "Charge was signed without Apple Health, so iOS won't let it ask. Sign it with a profile that includes HealthKit."
                 : "Apple Health didn't open: \(error.localizedDescription)"
+            log.notice("health shows: \(self.trouble ?? "", privacy: .public)")
             keep(false)
         }
     }
@@ -237,12 +238,6 @@ struct ConnectSections: View {
             Toggle("Apple Health", isOn: Binding(get: { health.on }, set: { now in
                 if now { Task { await health.turnOn() } } else { health.turnOff() }
             }))
-            .task {
-                // For the simulator check
-                guard UserDefaults.standard.bool(forKey: "demo"), UserDefaults.standard.bool(forKey: "connect") else { return }
-                await calendar.turnOn()
-                await health.turnOn()
-            }
             if health.on { HealthRows() }
             DisclosureGroup("Add Google Health") {
                 Text("In the Google Health app, open Connections, then Apps and services, and add Apple Health. Charge then reads that data from Apple Health.")

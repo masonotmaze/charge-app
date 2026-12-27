@@ -20,6 +20,12 @@ struct ChargeApp: App {
                     if now == .active { store.rollOver(); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
                 }
                 .onReceive(calendar.$events) { store.phoneEvents = $0 }
+                .task {
+                    // Only for the simulator check, where nobody can tap the switches
+                    guard store.demo, UserDefaults.standard.bool(forKey: "connect") else { return }
+                    await calendar.turnOn()
+                    await health.turnOn()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in store.rollOver() }
         }
     }

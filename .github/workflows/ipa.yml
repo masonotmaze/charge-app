@@ -41,12 +41,13 @@ jobs:
           shot timer -open read
           shot new-event -tab 1 -open event
           # Settings with the connections on, once with Apple Health in the app and once signed without it
-          said() { xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u | sed "s/^/::notice title=$1::/"; }
+          said() { L=$(xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u); echo "::notice title=$1::$(echo "${L:-nothing logged}" | tr '\n' ';')"; }
           xcrun simctl privacy "$ID" grant calendar $APP
           shot connected -open settings -connect YES
           said "With HealthKit"
           HEALTH=no bash build-ipa.sh sim
           xcrun simctl uninstall "$ID" $APP; xcrun simctl install "$ID" build/sim/Charge.app
+          xcrun simctl privacy "$ID" grant calendar $APP
           shot no-health -open settings -connect YES
           said "Without HealthKit"
           xcrun simctl ui "$ID" content_size accessibility-large

@@ -61,6 +61,8 @@ struct Event: Codable, Identifiable, Equatable {
     var start: Int? = nil
     var end: Int? = nil
     var notes: String? = nil
+    /// The calendar it came from, for events that belong to the iPhone's Calendar. Those are never saved or edited here.
+    var calendar: String? = nil
 }
 
 struct Habit: Codable, Identifiable, Equatable {
@@ -190,6 +192,8 @@ final class Store: ObservableObject {
         }
     }
     @Published var today = Day.today
+    /// From the iPhone's calendars, by day. Not part of the saved data.
+    @Published var phoneEvents: [Int: [Event]] = [:]
     let demo: Bool
     private let file: URL
 
@@ -306,7 +310,7 @@ final class Store: ObservableObject {
         data.lateDays = days
     }
     func events(on day: Int) -> [Event] {
-        (data.events ?? []).filter { $0.day == day }.sorted { ($0.start ?? -1) < ($1.start ?? -1) }
+        ((data.events ?? []).filter { $0.day == day } + (phoneEvents[day] ?? [])).sorted { ($0.start ?? -1) < ($1.start ?? -1) }
     }
     func wasMoved(_ t: Todo) -> Bool { t.doneOn == nil && t.day <= today && layout[t.id] != today }
 

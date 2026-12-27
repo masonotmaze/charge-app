@@ -15,6 +15,8 @@ jobs:
       - run: xcodebuild -version && bash build-ipa.sh
       - uses: actions/upload-artifact@v4
         with: { name: Charge-unsigned-ipa, path: build/Charge.ipa, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: Charge-with-Apple-Health-unsigned-ipa, path: build/Charge-health.ipa, if-no-files-found: error, retention-days: 7 }
       - name: Screenshots in the simulator
         if: inputs.try
         run: |
@@ -37,6 +39,15 @@ jobs:
           shot xp -tab 4
           for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
+          # Settings with the connections on, once with Apple Health in the app and once signed without it
+          said() { xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u | sed "s/^/::notice title=$1::/"; }
+          xcrun simctl privacy "$ID" grant calendar $APP
+          shot connected -open settings -connect YES
+          said "With HealthKit"
+          HEALTH=no bash build-ipa.sh sim
+          xcrun simctl uninstall "$ID" $APP; xcrun simctl install "$ID" build/sim/Charge.app
+          shot no-health -open settings -connect YES
+          said "Without HealthKit"
           xcrun simctl ui "$ID" content_size accessibility-large
           shot big-text -energy 59
           xcrun simctl ui "$ID" content_size large

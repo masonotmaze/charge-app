@@ -4,17 +4,22 @@ import PhotosUI
 @main
 struct ChargeApp: App {
     @StateObject private var store = Store()
+    @StateObject private var calendar = PhoneCalendar()
+    @StateObject private var health = Health()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             Root()
                 .environmentObject(store)
+                .environmentObject(calendar)
+                .environmentObject(health)
                 .preferredColorScheme(.dark)
                 .fontDesign(.rounded)
                 .onChange(of: phase) { _, now in
-                    if now == .active { store.rollOver() } else { store.saveNow() }
+                    if now == .active { store.rollOver(); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
                 }
+                .onReceive(calendar.$events) { store.phoneEvents = $0 }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in store.rollOver() }
         }
     }
@@ -26,6 +31,8 @@ struct Root: View {
 
     @State private var opened: Set<Int> = []
     @State private var typing = false
+    /// Only for the simulator check. The gear in Today opens it otherwise.
+    @State private var settings = UserDefaults.standard.bool(forKey: "demo") && UserDefaults.standard.string(forKey: "open") == "settings"
 
     var body: some View {
         ZStack {
@@ -51,6 +58,7 @@ struct Root: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = true } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
         .scrollIndicators(.never)
+        .sheet(isPresented: $settings) { SettingsView() }
         .tint(energyColor(Double(store.data.energy)))
     }
 
@@ -274,6 +282,7 @@ struct SettingsView: View {
                 } footer: {
                     Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, and 8 pm the night before homework is due.")
                 }
+                ConnectSections()
                 Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }
             }
             .navigationTitle("Settings")

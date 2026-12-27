@@ -152,14 +152,15 @@ final class Health: ObservableObject {
         // It may have been switched off in the meantime
         guard on else { return }
         rings = r; sleep = z; workouts = w
-        var found: [Reading] = []
-        for m in await metricsInOwnUnits() {
-            if let one = await read(m) { found.append(one) }
+        let all = await metricsInOwnUnits()
+        // A card at a time, so the first numbers don't wait for the last ones
+        for g in Metric.Group.allCases {
+            let fresh = await read(all.filter { $0.group == g })
+            guard on else { return }
+            readings = readings.filter { $0.metric.group != g } + fresh
         }
-        guard on else { return }
-        readings = found
         loaded = true
-        log.notice("health read: \(found.count, privacy: .public) kinds, workouts \(w.count, privacy: .public), rings \(r.count, privacy: .public)")
+        log.notice("health read: \(self.readings.count, privacy: .public) kinds, workouts \(w.count, privacy: .public), rings \(r.count, privacy: .public)")
     }
 
     /// Kilometers or miles, whichever the Health app is set to
@@ -177,6 +178,14 @@ final class Health: ObservableObject {
         }
     }
 
+    private func read(_ metrics: [Metric]) async -> [Reading] {
+        await withTaskGroup(of: (Int, Reading?).self) { group in
+            for (i, m) in metrics.enumerated() { group.addTask { (i, await self.read(m)) } }
+            var found: [Int: Reading] = [:]
+            for await (i, one) in group { found[i] = one }
+            return found.sorted { $0.key < $1.key }.map(\.value)
+        }
+    }
     private func read(_ m: Metric) async -> Reading? {
         // Asking HealthKit for a unit that doesn't fit would crash
         guard m.type.is(compatibleWith: m.unit) else { log.notice("health unit: \(m.id, privacy: .public)"); return nil }
@@ -309,7 +318,7 @@ final class Health: ObservableObject {
 
     // MARK: Made-up numbers for the screenshots, never saved
 
-    func showSample() async {
+    func showSample() {
         on = true
         rings = (0..<7).map { i in
             let r = HKActivitySummary()
@@ -331,10 +340,15 @@ final class Health: ObservableObject {
         workouts = [Workout(id: UUID(), name: "Basketball", day: Day.today - 1, minutes: 45, details: ["410 cal", "146 bpm"]),
                     Workout(id: UUID(), name: "Run", day: Day.today - 3, minutes: 24, details: ["3.6 km", "265 cal", "158 bpm"])]
         loaded = true
-        // Every query is really made once here, because HealthKit crashes on one that is put together wrong
-        for m in Metric.all { _ = await newest(m); _ = await daily(m) }
+    }
+    /// Every query is really made once here, because HealthKit crashes on one that is put together wrong
+    func checkQueries() async {
+        log.notice("health check: started")
         _ = await lastRings()
         _ = await recentWorkouts()
-        log.notice("health sample: \(Metric.all.filter { $0.type.is(compatibleWith: $0.unit) }.count, privacy: .public) of \(Metric.all.count, privacy: .public) kinds fit")
+        await withTaskGroup(of: Void.self) { group in
+            for m in Metric.all { group.addTask { _ = await self.newest(m); _ = await self.daily(m) } }
+        }
+        log.notice("health check: \(Metric.all.filter { $0.type.is(compatibleWith: $0.unit) }.count, privacy: .public) of \(Metric.all.count, privacy: .public) kinds fit")
     }
 }

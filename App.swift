@@ -56,7 +56,10 @@ struct Root: View {
         .clockSafe()
         .animation(.smooth(duration: 0.25), value: tab)
         // On Week it stays above the plus
-        .overlay(alignment: .bottom) { NoticeBar().padding(.bottom, tab == 1 ? 68 : 8) }
+        .overlay(alignment: .bottom) {
+            if let n = store.notice { NoticeBar(notice: n).padding(.bottom, tab == 1 ? 68 : 8).id(n.id).transition(.blurReplace) }
+        }
+        .animation(.smooth(duration: 0.35), value: store.notice?.id)
         // A bar, not an inset: what scrolls behind the tabs fades out instead of showing through below them
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !typing {
@@ -75,8 +78,8 @@ struct Root: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
         .keyboardSafe()
         .scrollIndicators(.never)
-        .accessibilityHidden(store.leveled != nil)
-        .overlay { LevelUp() }
+        .overlay { if let level = store.leveled { LevelUp(level: level).transition(.opacity) } }
+        .animation(.smooth(duration: 0.4), value: store.leveled)
         .sheet(isPresented: $settings) { SettingsView() }
         .tint(energyColor(Double(store.data.energy)))
     }

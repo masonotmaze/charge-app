@@ -275,7 +275,7 @@ final class Buttons: XCTestCase {
 
     func testTypeToAdd() {
         start("-energy", "100", "-now", "600")
-        let field = app.textFields["Add something"]; reach(field); field.tap()
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Add something'")).firstMatch; reach(field); field.tap()
         field.typeText("Haircut today 4pm")
         sees(text("Haircut"), "what it understood"); sees(like("Event, today, 4:00"), "day and time"); sleep(1); shot("typing")
         app.buttons["Add"].firstMatch.tap()

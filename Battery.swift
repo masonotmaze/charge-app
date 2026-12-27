@@ -131,7 +131,8 @@ private final class Ticker: NSObject {
 
 // MARK: - Rolling number
 
-/// The digits melt into each other as the value moves. Nothing is masked or clipped, so no edges show around them.
+/// The wheel from My TV's lyrics: digits come up from below, face you, then roll over the top,
+/// where the wheel narrows to a neck and they slip away like a genie into its lamp.
 struct RollingNumber: View {
     @ObservedObject var motion: EnergyMotion
     var size: CGFloat
@@ -140,75 +141,127 @@ struct RollingNumber: View {
         let ones = value.truncatingRemainder(dividingBy: 10)
         let tens = (value / 10).rounded(.down) + max(0, ones - 9)
         let hundreds = Self.settle(max(0, value - 99))
-        HStack(alignment: .lastTextBaseline, spacing: 4) {
-            HStack(spacing: 0) {
-                if hundreds > 0 {
-                    Text(verbatim: "1").font(.display(size, .medium).monospacedDigit()).fixedSize()
-                        .blur(radius: (1 - hundreds) * size * 0.07).opacity(hundreds)
-                        .frame(width: size * 0.42 * hundreds, alignment: .trailing)
-                }
-                Digit(place: tens, size: size)
-                Digit(place: ones, size: size)
+        HStack(alignment: .bottom, spacing: size * 0.03) {
+            if hundreds > 0 {
+                Genie(digit: 1, away: 1 - hundreds).frame(width: size * 0.4 * hundreds)
             }
-            Text("%").font(.display(40, .medium)).padding(.bottom, 14)
+            wheel(tens)
+            wheel(ones)
+            Text("%").font(.display(44, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
         }
+        .frame(height: size * Glyphs.height)
+        // Room for the wheel to turn in, above and below
+        .padding(.vertical, size * 0.14)
         .foregroundStyle(energyColor(value))
-        .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 1)
         .accessibilityElement()
         .accessibilityLabel("\(Int(value.rounded())) percent")
     }
-    /// Rests on whole numbers and passes quickly between them, so a slow drag never leaves two half digits
+    private func wheel(_ place: Double) -> some View {
+        let low = place.rounded(.down), part = Self.settle(place - low)
+        let a = (Int(low) % 10 + 10) % 10
+        return ZStack {
+            Genie(digit: a, away: -part)
+            if part > 0 { Genie(digit: (a + 1) % 10, away: 1 - part) }
+        }
+        .frame(width: size * 0.6)
+    }
+    /// Rests on whole numbers and turns between them, so a slow drag never leaves two half digits
     static func settle(_ part: Double) -> Double {
-        let t = min(1, max(0, (part - 0.2) / 0.6))
+        let t = min(1, max(0, (part - 0.15) / 0.7))
         return t * t * (3 - 2 * t)
     }
-    struct Digit: View {
-        var place: Double
-        var size: CGFloat
-        var body: some View {
-            let low = place.rounded(.down), part = RollingNumber.settle(place - low)
-            let a = (Int(low) % 10 + 10) % 10
-            glyph(0).hidden()
-                .overlay {
-                    ZStack {
-                        glyph(a).modifier(Melt(away: -part, size: size))
-                        if part > 0 { glyph((a + 1) % 10).modifier(Melt(away: 1 - part, size: size)) }
-                    }
-                }
-                .frame(height: size * 0.86)
-        }
-        private func glyph(_ n: Int) -> some View {
-            Text(verbatim: "\(n)").font(.display(size, .medium).monospacedDigit()).fixedSize()
+}
+
+/// One digit bent around the wheel. `away` is 0 facing you, -1 over the top, 1 still below.
+struct Genie: View {
+    var digit: Int
+    var away: Double
+    var body: some View {
+        Bent(digit: digit, away: away).fill(style: FillStyle(eoFill: false)).opacity(1 - pow(abs(away), 1.3))
+    }
+    private struct Bent: Shape {
+        var digit: Int
+        var away: Double
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            for line in Glyphs.digits[digit] {
+                p.addLines(line.map { q in
+                    let angle = min(1.5, max(-1.5, (q.y + away * 1.25) * 0.85))
+                    // Nothing narrows while the digit rests
+                    let far = pow(abs(angle) / 1.5, 1.5) * min(1, abs(away) * 3)
+                    let neck = angle < 0 ? 1 - 0.92 * far : 1 - 0.45 * far
+                    return CGPoint(x: r.midX + q.x * r.height * neck, y: r.midY + sin(angle) / 0.85 * r.height)
+                })
+                p.closeSubpath()
+            }
+            return p
         }
     }
-    /// `away` is 0 in place, -1 gone upwards, 1 still below
-    struct Melt: ViewModifier {
-        var away: Double
-        var size: CGFloat
-        func body(content: Content) -> some View {
-            let far = abs(away)
-            content
-                .scaleEffect(1 - far * 0.18)
-                .blur(radius: far * size * 0.07)
-                .opacity((1 - far) * (1 + far * 0.6))
-                .offset(y: away * size * 0.34)
+}
+
+/// Outlines of 0 to 9 as short straight lines, so every point can bend on its own.
+/// Measured in digit heights from the middle of each digit, y pointing down.
+enum Glyphs {
+    /// How tall a digit is, for a font size of 1
+    static let height = 0.7
+    static let digits: [[[CGPoint]]] = {
+        let font = CTFontCreateWithName("Fredoka-SemiBold" as CFString, 100, nil)
+        return (0...9).map { n in
+            var char = UniChar(48 + n), glyph = CGGlyph()
+            CTFontGetGlyphsForCharacters(font, &char, &glyph, 1)
+            var advance = CGSize.zero
+            CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
+            guard let outline = CTFontCreatePathForGlyph(font, glyph, nil) else { return [] }
+            return flat(outline).map { $0.map { CGPoint(x: ($0.x - advance.width / 2) / 70, y: (35 - $0.y) / 70) } }
         }
+    }()
+    private static func flat(_ path: CGPath) -> [[CGPoint]] {
+        var all: [[CGPoint]] = [], now = CGPoint.zero
+        func add(_ steps: Int, _ at: (Double) -> CGPoint) {
+            guard !all.isEmpty else { return }
+            for i in 1...steps { all[all.count - 1].append(at(Double(i) / Double(steps))) }
+            now = at(1)
+        }
+        path.applyWithBlock { e in
+            let p = e.pointee.points, a = now
+            switch e.pointee.type {
+            case .moveToPoint: now = p[0]; all.append([now])
+            case .addLineToPoint:
+                let b = p[0]
+                add(8) { t in CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+            case .addQuadCurveToPoint:
+                let c = p[0], b = p[1]
+                add(8) { t in
+                    let u = 1 - t
+                    return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
+                }
+            case .addCurveToPoint:
+                let c = p[0], d = p[1], b = p[2]
+                add(12) { t in
+                    let u = 1 - t, k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t
+                    return CGPoint(x: k0 * a.x + k1 * c.x + k2 * d.x + k3 * b.x, y: k0 * a.y + k1 * c.y + k2 * d.y + k3 * b.y)
+                }
+            default: break
+            }
+        }
+        return all
     }
 }
 
 // MARK: - The battery
 
-/// Liquid in a tube: square to the walls, with a front edge that bends as it moves
+/// Liquid in a tube, with the same rolling wave on its front edge as My TV's volume
 struct Liquid: Shape {
     var bend: CGFloat
     func path(in r: CGRect) -> Path {
-        let left = min(19, r.width / 2), right = min(15, r.width / 2)
+        let left = min(19, r.width / 2), w = r.width, h = r.height
         var p = Path()
         p.move(to: CGPoint(x: left, y: 0))
-        p.addLine(to: CGPoint(x: r.width - right, y: 0))
-        p.addQuadCurve(to: CGPoint(x: r.width, y: right), control: CGPoint(x: r.width, y: 0))
-        p.addQuadCurve(to: CGPoint(x: r.width, y: r.height - right), control: CGPoint(x: r.width + bend * 2, y: r.height / 2))
-        p.addQuadCurve(to: CGPoint(x: r.width - right, y: r.height), control: CGPoint(x: r.width, y: r.height))
+        p.addLine(to: CGPoint(x: w - bend - 8, y: 0))
+        p.addQuadCurve(to: CGPoint(x: w - bend, y: 8), control: CGPoint(x: w - bend, y: 0))
+        p.addCurve(to: CGPoint(x: w + bend, y: h - 8), control1: CGPoint(x: w + bend * 1.6, y: h * 0.3), control2: CGPoint(x: w - bend * 1.6, y: h * 0.66))
+        p.addQuadCurve(to: CGPoint(x: w + bend - 8, y: h), control: CGPoint(x: w + bend, y: h))
         p.addLine(to: CGPoint(x: left, y: r.height))
         p.addArc(center: CGPoint(x: left, y: r.height - left), radius: left, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
         p.addLine(to: CGPoint(x: 0, y: left))
@@ -231,7 +284,8 @@ struct BatteryControl: View {
             GeometryReader { geo in
                 let inset = 7.0
                 let full = geo.size.width - inset * 2
-                let shape = Liquid(bend: motion.slosh)
+                // The wave calms down near the end, so it never leaves the glass
+                let shape = Liquid(bend: motion.slosh * min(1, (100 - motion.shown) / 6 + 0.15))
                 shape.fill(color)
                     // The front edge is what you hold: it carries the light, and brightens under the finger
                     .overlay {

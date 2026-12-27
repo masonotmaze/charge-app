@@ -24,6 +24,14 @@ enum Day {
         default: return date(day).formatted(.dateTime.weekday(.wide))
         }
     }
+    /// Minutes after midnight, as a moment on a day and back
+    static func moment(_ day: Int, _ minutes: Int) -> Date {
+        Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date(day)) ?? date(day)
+    }
+    static func minute(_ d: Date) -> Int { Calendar.current.component(.hour, from: d) * 60 + Calendar.current.component(.minute, from: d) }
+    static func clock(_ minutes: Int) -> String { moment(today, minutes).formatted(date: .omitted, time: .shortened) }
+    /// Just the numbers, for the narrow column in Today
+    static func dial(_ minutes: Int) -> String { String(format: "%d:%02d", (minutes / 60 + 11) % 12 + 1, minutes % 60) }
     static func short(_ day: Int) -> String { date(day).formatted(.dateTime.month(.abbreviated).day()) }
 }
 
@@ -40,6 +48,14 @@ struct Todo: Codable, Identifiable, Equatable {
     var doneOn: Int? = nil
     /// Never pushed to another day by a low battery
     func stays(on today: Int) -> Bool { important || (due.map { $0 <= today + 1 } ?? false) }
+}
+
+/// Something big on the calendar. No start time means all day.
+struct Event: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var title = ""
+    var day = Day.today
+    var start: Int? = nil
 }
 
 struct Habit: Codable, Identifiable, Equatable {
@@ -99,6 +115,7 @@ struct SavedData: Codable {
     var xp = 0
     /// Optional, so data saved before this existed still opens
     var xpByDay: [Int: Int]? = nil
+    var events: [Event]? = nil
     var restDays: Set<Int> = [1, 4]
     var maxWeight = 10
     var sound = true
@@ -274,6 +291,9 @@ final class Store: ObservableObject {
             return where_[t.id] == day
         }
     }
+    func events(on day: Int) -> [Event] {
+        (data.events ?? []).filter { $0.day == day }.sorted { ($0.start ?? -1) < ($1.start ?? -1) }
+    }
     func wasMoved(_ t: Todo) -> Bool { t.doneOn == nil && t.day <= today && layout[t.id] != today }
 
     func toggle(_ t: Todo) {
@@ -356,6 +376,8 @@ final class Store: ObservableObject {
         while left >= size { left -= size; n += 1; size += 50 }
         return (n, left, size)
     }
+    /// All the XP it takes to reach a level
+    static func xpNeeded(for level: Int) -> Int { (level - 1) * 100 + 25 * (level - 1) * (level - 2) }
     var streak: Int {
         var d = today, n = 0
         if data.finished[d]?.isEmpty ?? true { d -= 1 }
@@ -391,6 +413,7 @@ final class Store: ObservableObject {
         }
         d.xp = 640
         d.xpByDay = [t: 45]
+        d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
         d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),

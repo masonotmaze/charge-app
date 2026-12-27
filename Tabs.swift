@@ -131,6 +131,10 @@ struct WeekView: View {
     @EnvironmentObject private var store: Store
     @State private var over: Int?
     @State private var editing: Todo?
+    @State private var event: Event?
+    @State private var month: Picked?
+    @Namespace private var space
+    private struct Picked: Identifiable { var id: Int }
 
     var body: some View {
         Screen(title: "Week") {
@@ -141,14 +145,18 @@ struct WeekView: View {
                 }
             }
             .panel()
-            Text("Hold a task, then drag it to another day.").font(.footnote).foregroundStyle(Ink.soft)
+            .matchedTransitionSource(id: "month", in: space)
+            Text("Tap a day to open the calendar. Hold a task to drag it to another day.").font(.footnote).foregroundStyle(Ink.soft)
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
+        .sheet(item: $event) { EventEditor(event: $0) }
+        .fullScreenCover(item: $month) { MonthView(picked: $0.id).navigationTransition(.zoom(sourceID: "month", in: space)) }
+        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { month = Picked(id: store.today + 2) } }
     }
 
     /// One page of a calendar: the date on the left, what's on it to the right
     private func dayRow(_ day: Int) -> some View {
-        let items = store.todos(on: day), now = day == store.today
+        let items = store.todos(on: day), events = store.events(on: day), now = day == store.today
         let color = energyColor(Double(store.data.energy))
         return HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
@@ -160,10 +168,8 @@ struct WeekView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Day.name(day) + ", " + Day.short(day))
             VStack(alignment: .leading, spacing: 8) {
-                if items.isEmpty {
-                    Text(store.data.restDays.contains(Day.weekday(day)) ? "Free, and a rest day" : "Free")
-                        .foregroundStyle(Ink.soft).frame(minHeight: 44)
-                }
+                SchoolLine(day: day).font(.subheadline).padding(.top, 4)
+                ForEach(events) { e in EventRow(event: e, color: color) { event = e } }
                 ForEach(items) { t in
                     TodoRow(todo: t) { editing = t }
                         .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
@@ -174,6 +180,8 @@ struct WeekView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { RoundedRectangle(cornerRadius: 14).fill(color.opacity(over == day ? 0.28 : 0)).padding(.horizontal, -8) }
         .contentShape(Rectangle())
+        .onTapGesture { Feel.pick(store.data); month = Picked(id: day) }
+        .accessibilityAction(named: "Open calendar") { month = Picked(id: day) }
         .animation(.spring(duration: 0.3), value: over)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
@@ -423,7 +431,7 @@ struct ProgressTab: View {
         HStack(alignment: .firstTextBaseline) {
             Text(name)
             Spacer()
-            Text(value).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit())
+            Text(value).font(.system(.title3, weight: .semibold).monospacedDigit())
         }
         .accessibilityElement(children: .combine)
     }
@@ -435,8 +443,8 @@ struct XPTab: View {
     var active: Bool
     @EnvironmentObject private var store: Store
     @State private var grown = false
-    /// The climb: a new name at each of these levels
-    private static let ranks = [(1, "Trailhead"), (3, "Foothills"), (6, "Treeline"), (10, "Ridge"), (15, "High camp"), (20, "Summit")]
+    /// The pathway: a new rank at each of these levels
+    private static let ranks = [(1, "Kinda bad"), (5, "Getting there"), (10, "Solid"), (25, "Beast"), (50, "Master"), (100, "Grandmaster")]
 
     private struct Way: Identifiable { var id: String; var name: String; var worth: String; var done: Bool }
     /// What still earns XP today, with the same amounts the app really gives
@@ -489,25 +497,29 @@ struct XPTab: View {
                 fact("Earned today", "\(max(0, store.data.xpByDay?[store.today] ?? 0)) XP")
                 Hairline()
                 fact("All time", "\(store.data.xp) XP")
-                if let next = Self.ranks.first(where: { $0.0 > level.number }) {
-                    Hairline()
-                    fact("Next stop, \(next.1)", "Level \(next.0)")
-                }
             }
             .panel()
 
             VStack(alignment: .leading, spacing: 12) {
-                Heading(text: "Earn XP today")
+                Heading(text: "How to level up today")
                 ForEach(ways) { w in
                     Hairline()
                     HStack(spacing: 12) {
                         Check(on: w.done, color: color)
                         Text(w.name).opacity(w.done ? 0.6 : 1)
                         Spacer(minLength: 10)
-                        Text(w.worth).font(.system(.body, weight: .semibold).width(.condensed).monospacedDigit()).foregroundStyle(w.done ? Ink.soft : color)
+                        Text(w.worth).font(.system(.body, weight: .semibold).monospacedDigit()).foregroundStyle(w.done ? Ink.soft : color)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(w.name), \(w.worth) XP" + (w.done ? ", done" : ""))
+                }
+            }
+            .panel()
+
+            VStack(alignment: .leading, spacing: 16) {
+                Heading(text: "Your pathway")
+                VStack(spacing: 0) {
+                    ForEach(Self.ranks.indices, id: \.self) { stop($0, level.number, color) }
                 }
             }
             .panel()
@@ -516,11 +528,42 @@ struct XPTab: View {
             if on { withAnimation(.smooth(duration: 0.9)) { grown = true } } else { grown = false }
         }
     }
+    /// One stop on the pathway, with the stretch of road to the next one filling up as you go
+    private func stop(_ i: Int, _ now: Int, _ color: Color) -> some View {
+        let (level, name) = Self.ranks[i]
+        let next = i + 1 < Self.ranks.count ? Self.ranks[i + 1].0 : nil
+        let reached = now >= level, here = reached && now < (next ?? .max)
+        let start = Store.xpNeeded(for: level)
+        let road = next.map { min(1, max(0, Double(store.data.xp - start) / Double(Store.xpNeeded(for: $0) - start))) } ?? 0
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 0) {
+                Text(verbatim: "\(level)").font(.system(size: 17, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(reached ? Ink.dark : .white)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(reached ? color : .white.opacity(0.14)))
+                    .overlay { if here { Circle().stroke(.white, lineWidth: 2.5).padding(-4) } }
+                if next != nil {
+                    Capsule().fill(.white.opacity(0.16)).frame(width: 5, height: 46)
+                        .overlay(alignment: .top) { Capsule().fill(color).frame(height: 46 * (grown ? road : 0)) }
+                        .padding(.vertical, 7)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.title3.weight(.semibold)).opacity(reached ? 1 : 0.8)
+                Text(here ? "You are here, level \(now)" : reached ? "Reached" : "Level \(level), \((start - store.data.xp).formatted()) XP to go")
+                    .font(.footnote).foregroundStyle(Ink.soft)
+            }
+            .frame(minHeight: 44)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Level \(level), \(name). " + (here ? "You are here." : reached ? "Reached." : "\(start - store.data.xp) XP to go."))
+    }
     private func fact(_ name: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(name)
             Spacer()
-            Text(value).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit()).contentTransition(.numericText())
+            Text(value).font(.system(.title3, weight: .semibold).monospacedDigit()).contentTransition(.numericText())
         }
         .accessibilityElement(children: .combine)
     }

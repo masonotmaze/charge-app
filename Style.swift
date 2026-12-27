@@ -29,7 +29,7 @@ enum Ink {
 extension Font {
     /// Numbers and titles
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight).width(.condensed)
+        .custom(weight == .medium ? "Fredoka-Medium" : "Fredoka-SemiBold", fixedSize: size)
     }
 }
 

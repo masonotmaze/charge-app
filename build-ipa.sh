@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 if [ "${1:-}" = sim ]; then SDK=iphonesimulator; TARGET=arm64-apple-ios26.0-simulator; OUT=build/sim; else SDK=iphoneos; TARGET=arm64-apple-ios26.0; OUT=build/Payload; fi
 APP="$OUT/Charge.app"; rm -rf "$OUT"; mkdir -p "$APP"
 xcrun -sdk $SDK swiftc -parse-as-library -O -whole-module-optimization -swift-version 5 -module-name Charge -target $TARGET *.swift -o "$APP/Charge"
-cp Info.plist "$APP/Info.plist"; cp denali.jpg kobuk.jpg "$APP/"
+cp Info.plist "$APP/Info.plist"; cp denali.jpg kobuk.jpg Fredoka_*.ttf Fredoka-LICENSE.txt "$APP/"
 mkdir -p build/Assets.xcassets/AppIcon.appiconset
 echo '{"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/Contents.json
 echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/AppIcon.appiconset/Contents.json

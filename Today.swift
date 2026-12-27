@@ -9,16 +9,16 @@ struct TodayView: View {
     @State private var settings = false
 
     enum Entry: Identifiable {
-        case block(Block), todo(Todo)
-        var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString } }
+        case block(Block), todo(Todo), school, event(Event)
+        var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString; case .school: return "school"; case .event(let e): return e.id.uuidString } }
     }
-    struct Slot: Identifiable { var id: String; var time: String; var room: Int; var entries: [Entry] = [] }
+    struct Slot: Identifiable { var id: String; var start: Int; var room = 0; var entries: [Entry] = [] }
 
-    /// Reading before school, moving after school, homework in the evening. To-dos fill what's left.
+    /// Reading before school, moving after school, homework in the evening. To-dos fill what's left. School and events sit in between.
     private var slots: [Slot] {
-        var morning = Slot(id: "Morning", time: "7:30", room: 30)
-        var after = Slot(id: "After school", time: "4:00", room: 60)
-        var evening = Slot(id: "Evening", time: "8:00", room: 120)
+        var morning = Slot(id: "Morning", start: 7 * 60 + 30, room: 30)
+        var after = Slot(id: "After school", start: 16 * 60, room: 60)
+        var evening = Slot(id: "Evening", start: 20 * 60, room: 120)
         for b in store.blocks {
             switch b.kind {
             case .read: morning.entries.append(.block(b)); morning.room -= b.minutes
@@ -31,7 +31,10 @@ struct TodayView: View {
             else if t.minutes <= after.room { after.entries.append(.todo(t)); after.room -= t.minutes }
             else { evening.entries.append(.todo(t)); evening.room -= t.minutes }
         }
-        return [morning, after, evening]
+        var all = [morning, after, evening]
+        if School.on(store.today) == .school { all.append(Slot(id: "School", start: School.starts, entries: [.school])) }
+        for e in store.events(on: store.today) { all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, entries: [.event(e)])) }
+        return all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
     }
 
     private var total: Int {
@@ -80,9 +83,9 @@ struct TodayView: View {
                     if !slot.entries.isEmpty {
                         Hairline()
                         HStack(alignment: .top, spacing: 14) {
-                            Text(slot.time).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit())
-                                .frame(width: 42, alignment: .leading)
-                                .accessibilityLabel("\(slot.id), \(slot.time)")
+                            Text(slot.start < 0 ? "All day" : Day.dial(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                                .frame(width: 52, alignment: .leading)
+                                .accessibilityLabel(slot.start < 0 ? "All day" : Day.clock(slot.start))
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(slot.entries) { entry in
                                     row(entry, color)
@@ -145,19 +148,28 @@ struct TodayView: View {
                         Text(done ? "Done" : b.detail).font(.footnote).foregroundStyle(Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 10)
-                    Minutes(value: b.minutes).font(.system(.body, weight: .semibold).width(.condensed))
+                    Minutes(value: b.minutes).font(.system(.body, weight: .semibold))
                         .foregroundStyle(done ? Ink.soft : color)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(Press())
+        case .school:
+            HStack(alignment: .firstTextBaseline) {
+                Text("School")
+                Spacer(minLength: 10)
+                Text("until \(Day.dial(School.ends))")
+            }
+            .foregroundStyle(Ink.soft).accessibilityElement(children: .combine)
+        case .event(let e):
+            Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color)
         case .todo(let t):
             Button { withAnimation { store.toggle(t) } } label: {
                 HStack(spacing: 10) {
                     Check(on: t.doneOn != nil, color: color)
                     Text(t.title).strikethrough(t.doneOn != nil).opacity(t.doneOn == nil ? 1 : 0.55).multilineTextAlignment(.leading)
                     Spacer(minLength: 10)
-                    Minutes(value: t.minutes).font(.system(.body).width(.condensed)).foregroundStyle(Ink.soft)
+                    Minutes(value: t.minutes).font(.system(.body)).foregroundStyle(Ink.soft)
                 }
                 .contentShape(Rectangle())
             }
@@ -267,7 +279,7 @@ struct OutsideView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(tips.enumerated()), id: \.offset) { i, tip in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text("\(i + 1)").font(.system(.body, weight: .semibold).width(.condensed)).foregroundStyle(.tint)
+                            Text("\(i + 1)").font(.system(.body, weight: .semibold)).foregroundStyle(.tint)
                             Text(tip)
                         }
                     }

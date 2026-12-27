@@ -11,6 +11,7 @@ struct ChargeApp: App {
             Root()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
+                .fontDesign(.rounded)
                 .onChange(of: phase) { _, now in
                     if now == .active { store.rollOver() } else { store.saveNow() }
                 }

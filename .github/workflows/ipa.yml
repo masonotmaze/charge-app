@@ -32,6 +32,7 @@ jobs:
           shot today-15 -energy 15
           shot todo -tab 1
           shot week -tab 2 -energy 45
+          shot month -tab 2 -open month
           shot better -tab 3
           shot progress -tab 4
           shot xp -tab 5

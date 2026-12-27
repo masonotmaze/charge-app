@@ -38,6 +38,16 @@ final class Buttons: XCTestCase {
         tab("Today"); sees(app.buttons["Settings"], "Settings button")
     }
 
+    /// The first tap right after opening the app has to count
+    func testFirstTap() {
+        for i in 1...8 {
+            start(); tab("Better")
+            let there = button("Make my bed").waitForExistence(timeout: 4)
+            if !there { shot("first-tap-\(i)") }
+            XCTAssertTrue(there, "Try \(i): Better selected \(app.tabBars.buttons["Better"].isSelected), Today selected \(app.tabBars.buttons["Today"].isSelected)")
+        }
+    }
+
     func testBattery() {
         start("-energy", "59")
         let bar = app.descendants(matching: .any)["Energy"].firstMatch

@@ -1,0 +1,47 @@
+name: Build IPA
+# Started by hand only: Mac minutes count ten times against a private repository's free allowance.
+on:
+  workflow_dispatch:
+    inputs:
+      try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version && bash build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: Charge-unsigned-ipa, path: build/Charge.ipa, if-no-files-found: error, retention-days: 7 }
+      - name: Screenshots in the simulator
+        if: inputs.try
+        run: |
+          bash build-ipa.sh sim
+          ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" build/sim/Charge.app
+          mkdir -p build/shots
+          APP=com.masonotmaze.charge
+          shot() { name=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@"; sleep 6; xcrun simctl io "$ID" screenshot "build/shots/$name.png"; }
+          shot today-72 -energy 72
+          shot today-100 -energy 100
+          shot today-59 -energy 59
+          shot today-15 -energy 15
+          shot todo -tab 1
+          shot week -tab 2 -energy 40
+          shot better -tab 3
+          shot progress -tab 4
+          shot workout -open workout
+          shot timer -open read
+          xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES -energy 96 -open drag
+          xcrun simctl io "$ID" recordVideo --codec h264 --force build/shots/drag.mov & REC=$!
+          sleep 8; kill -INT $REC; wait $REC || true
+          # A normal start without demo data has to survive as well
+          xcrun simctl launch --terminate-running-process "$ID" $APP; sleep 5
+          xcrun simctl io "$ID" screenshot build/shots/first-start.png
+          xcrun simctl spawn "$ID" launchctl list | grep $APP
+      - uses: actions/upload-artifact@v4
+        if: inputs.try && !cancelled()
+        with: { name: screenshots, path: build/shots, retention-days: 7 }

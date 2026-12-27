@@ -440,13 +440,7 @@ struct HoursView: View {
             }
             GeometryReader { g in
                 let wide = max(0, g.size.width - gutter)
-                ForEach(items) { i in
-                    let each = wide / Double(i.columns)
-                    block(i)
-                        .frame(width: max(0, each - 3), height: Double(i.bottom - i.start) / 60 * tall - 3)
-                        .offset(x: gutter + each * Double(i.column), y: y(i.start, first))
-                        .transition(.opacity)
-                }
+                // Under the blocks, so it doesn't cross out their names
                 if day == store.today {
                     TimelineView(.everyMinute) { clock in
                         let now = Day.minute(clock.date)
@@ -461,6 +455,13 @@ struct HoursView: View {
                         }
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                ForEach(items) { i in
+                    let each = wide / Double(i.columns)
+                    block(i)
+                        .frame(width: max(0, each - 3), height: Double(i.bottom - i.start) / 60 * tall - 3)
+                        .offset(x: gutter + each * Double(i.column), y: y(i.start, first))
+                        .transition(.opacity)
                 }
             }
         }

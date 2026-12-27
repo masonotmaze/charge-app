@@ -17,6 +17,7 @@ struct Reader: Equatable {
     /// `today` and `now` (minutes after midnight) decide what "Monday" and "at 4" mean.
     /// `weekday` is today's, 1 is Sunday.
     init(_ sentence: String, today: Int, weekday: Int, now: Int, year: Int, dayOf: (Int, Int, Int) -> Int?) {
+        guard !sentence.allSatisfy(\.isWhitespace) else { return }
         var text = Text(sentence)
 
         // Days
@@ -26,6 +27,10 @@ struct Reader: Equatable {
         else if let m = text.take(#"\bin (\#(Self.number)) (days?|weeks?)\b"#), let n = Self.value(m[1]) { day = today + n * (m[2].hasPrefix("week") ? 7 : 1) }
         else if let m = text.take(#"\b(?:on )?(?:the )?(\#(Self.months))\.? (?:the )?(\d{1,2})(?:st|nd|rd|th)?\b(?!:)"#) { day = Self.date(m[1], m[2], today, year, dayOf) }
         else if let m = text.take(#"\b(?:on )?(?:the )?(\d{1,2})(?:st|nd|rd|th)? (?:of )?(\#(Self.months))\b"#) { day = Self.date(m[2], m[1], today, year, dayOf) }
+        else if let m = text.take(#"\b(?:on )?the (\d{1,2})(?:st|nd|rd|th)\b(?! (?:grade|floor|period|time|place|day|week|round|game|class|chapter))"#), let n = Int(m[1]) {
+            // "the 5th" is the next one there is
+            day = (0..<24).compactMap { dayOf(year + $0 / 12, $0 % 12 + 1, n) }.first { $0 >= today }
+        }
         var named: Int?, next = false
         // The last one counts, for when you correct yourself
         while let m = text.take(#"\b(?:on |this |coming )*(next )?(\#(Self.weekdays))s?\b\.?"#) {
@@ -35,7 +40,8 @@ struct Reader: Equatable {
         // Times
         let night = text.take(#"\btonight\b"#) != nil
         if night, day == nil { day = today }
-        var late = night
+        // Nobody has dinner at 8 in the morning
+        var late = night || text.string.range(of: #"\b(?:dinner|supper|movies?|party)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
         if text.take(#"\b(?:in the )?morning\b"#) != nil { late = false; _ = readTimes(&text, half: "am") }
         else if text.take(#"\b(?:in the |this )?(?:afternoon|evening)\b"#) != nil { late = true; _ = readTimes(&text, half: "pm") }
         else { _ = readTimes(&text, half: late ? "pm" : nil) }
@@ -45,7 +51,8 @@ struct Reader: Equatable {
         }
         if let start, end == nil, let length { end = min(24 * 60 - 1, start + length) }
 
-        if let named {
+        // "Monday January 18" is the 18th, not the Monday before it
+        if let named, day == nil {
             var ahead = (named - weekday + 7) % 7
             // Said on a Monday, "Monday" is today only while that time is still to come
             if ahead == 0, !next, (start ?? 24 * 60) <= now || start == nil { ahead = 7 }

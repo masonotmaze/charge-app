@@ -309,4 +309,56 @@ final class Buttons: XCTestCase {
         let go = app.buttons["Keep going"]; sees(go, "the new level"); sleep(2); shot("level-up"); go.tap()
         gone(go, "the new level"); tab("Progress"); sees(like("day streak"), "the streak"); sleep(1); shot("streak")
     }
+
+    /// Says yes to whatever iOS asks
+    private func allow() {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<3 {
+            guard system.alerts.firstMatch.waitForExistence(timeout: 4) else { return }
+            let yes = system.alerts.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK', 'Allow Full Access'}")).firstMatch
+            if yes.exists { yes.tap() }
+            sleep(1)
+        }
+    }
+    private func said(_ name: String) {
+        let field = app.textFields["What's happening?"]
+        let there = field.waitForExistence(timeout: 25)
+        shot("robot-\(name)")
+        XCTAssertTrue(there, "\(name): " + app.staticTexts.allElementsBoundByIndex.suffix(4).map(\.label).joined(separator: " | "))
+        guard there else { return }
+        print("HEARD \(name): \(like("You said").label)")
+        XCTAssertTrue((field.value as? String ?? "").lowercased().contains("mall trip"), "\(name): \(field.value ?? "")")
+        XCTAssertTrue(app.buttons["4:00 PM"].exists || like("4:00").exists, "\(name): start")
+        XCTAssertTrue(like("5:00").exists, "\(name): end")
+    }
+    /// These need the "A robot voice" step, so they only run when picked
+    func testRobotFiles() throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/tmp/robot-Fred.wav"))
+        for voice in ["Samantha", "Fred", "Zarvox"] {
+            start("-real", "YES", "-hear", "/tmp/robot-\(voice).wav")
+            tab("Week"); app.buttons["Say an event"].tap(); allow()
+            said(voice)
+        }
+    }
+    func testRobotOutLoud() throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/tmp/robot-Fred.wav"))
+        start("-real", "YES")
+        tab("Week"); app.buttons["Say an event"].tap(); allow()
+        FileManager.default.createFile(atPath: "/tmp/charge-listen", contents: nil)
+        sleep(2); shot("robot-listening")
+        said("out-loud")
+        guard app.buttons["Save to Calendar"].exists || app.buttons["Save"].exists else { return }
+        app.buttons["Save"].firstMatch.tap(); allow()
+        sees(like("is in your calendar"), "saved to the iPhone's Calendar"); shot("robot-saved")
+    }
+    /// The iPhone's real calendar, with the words given
+    func testRobotCalendar() {
+        start("-real", "YES", "-say", "Mall trip with a friend tomorrow from 4 to 5 PM")
+        tab("Week"); app.buttons["Say an event"].tap()
+        sees(app.textFields["What's happening?"], "what it understood")
+        app.buttons["Save"].firstMatch.tap(); allow()
+        sees(like("is in your calendar"), "saved to the iPhone's Calendar"); sleep(1); shot("calendar-saved")
+        sees(button("Mall trip with a friend"), "the calendar's event in Week")
+        if app.buttons["Undo"].exists { app.buttons["Undo"].tap(); gone(button("Mall trip with a friend"), "the event taken back") }
+    }
 }

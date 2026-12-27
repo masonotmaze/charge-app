@@ -17,6 +17,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install --quiet xcodegen && cd Tests && xcodegen
+      # A robot reads a sentence: from a file, and out loud into a made-up microphone when a test asks for it
+      - name: A robot voice
+        if: contains(inputs.only, 'Robot')
+        continue-on-error: true
+        run: |
+          S="Schedule a mall trip with a friend from 4 to 5 PM on Monday"
+          for v in Fred Zarvox Samantha; do say -v $v -o /tmp/robot-$v.wav --data-format=LEI16@16000 "$S" || echo "no $v"; done
+          ls -l /tmp/robot-*
+          brew install --quiet switchaudio-osx && brew install --quiet --cask blackhole-2ch && sudo killall coreaudiod; sleep 4
+          for t in input output system; do SwitchAudioSource -t $t -s "BlackHole 2ch" || true; done
+          SwitchAudioSource -a
+          D="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          for a in com.apple.iphonesimulator com.apple.CoreSimulator.SimulatorTrampoline; do
+            for f in "$D" "/Library/Application Support/com.apple.TCC/TCC.db"; do sudo sqlite3 "$f" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version) values('kTCCServiceMicrophone','$a',0,2,0,1)" || true; done
+          done
+          nohup bash -c 'while true; do if [ -e /tmp/charge-listen ]; then rm /tmp/charge-listen; sleep 1; afplay /tmp/robot-Fred.wav; fi; sleep 0.2; done' > /dev/null 2>&1 &
       - name: Press the buttons
         env: { ONLY: "${{ inputs.only }}" }
         run: |

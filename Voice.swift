@@ -46,6 +46,16 @@ final class Listener: ObservableObject {
     }
 
     private func listen(_ speech: SFSpeechRecognizer, _ mine: Int) throws {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = speech.supportsOnDeviceRecognition
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        self.request = request
+        // The tests can play a file instead of speaking
+        if UserDefaults.standard.bool(forKey: "demo"), let file = UserDefaults.standard.string(forKey: "hear") { try Self.play(file, request) } else { try open(request) }
+        follow(speech, request, mine)
+    }
+    private func open(_ request: SFSpeechAudioBufferRecognitionRequest) throws {
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.record, mode: .default, options: .duckOthers)
         try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
@@ -53,16 +63,13 @@ final class Listener: ObservableObject {
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw CocoaError(.featureUnsupported) }
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.taskHint = .dictation
-        self.request = request
         Self.tap(engine.inputNode, format, request) { [weak self] loud in
             Task { @MainActor in self?.level = loud }
         }
         engine.prepare()
         try engine.start()
+    }
+    private func follow(_ speech: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest, _ mine: Int) {
         task = Self.recognize(speech, request) { [weak self] text, over in
             Task { @MainActor in
                 guard let self, mine == self.round, self.phase == .listening else { return }
@@ -119,7 +126,13 @@ final class Listener: ObservableObject {
     nonisolated private static func recognizer() -> SFSpeechRecognizer? {
         let mine = Locale.current.language.languageCode == .english ? [Locale.current] : []
         return (mine + [Locale(identifier: "en-CA"), Locale(identifier: "en-US")]).lazy
-            .compactMap { SFSpeechRecognizer(locale: $0) }.first { $0.supportsOnDeviceRecognition }
+            .compactMap { SFSpeechRecognizer(locale: $0) }.first { $0.supportsOnDeviceRecognition || UserDefaults.standard.bool(forKey: "demo") }
+    }
+    nonisolated private static func play(_ path: String, _ request: SFSpeechAudioBufferRecognitionRequest) throws {
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+        guard let all = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return }
+        try file.read(into: all)
+        request.append(all)
     }
     nonisolated private static func tap(_ input: AVAudioInputNode, _ format: AVAudioFormat, _ request: SFSpeechAudioBufferRecognitionRequest, _ loud: @escaping @Sendable (Double) -> Void) {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
@@ -154,6 +167,7 @@ struct VoiceSheet: View {
     @State private var saving = false
     private var color: Color { energyColor(Double(store.data.energy)) }
     /// The simulator has nobody to listen to
+    private var rehearsal: Bool { store.demo && !UserDefaults.standard.bool(forKey: "real") }
     private var said: String? { store.demo ? UserDefaults.standard.string(forKey: "say") : nil }
 
     var body: some View {
@@ -174,7 +188,7 @@ struct VoiceSheet: View {
         }
         .presentationDetents(event == nil ? [.medium] : [.medium, .large])
         .task {
-            if let said { understand(said) } else if !store.demo { await listener.start() }
+            if let said { understand(said) } else if !rehearsal { await listener.start() }
         }
         .onChange(of: listener.phase) { _, now in
             if now == .listening { Feel.pick(store.data) }
@@ -251,11 +265,11 @@ struct VoiceSheet: View {
         Task {
             let when = Day.name(event.day).lowercasedIfRelative + (event.start.map { " at " + Day.clock($0) } ?? "")
             // Made-up data never reaches the real calendar
-            if !store.demo, let id = await calendar.add(event, remind: store.data.reminders) {
+            if !rehearsal, let id = await calendar.add(event, remind: store.data.reminders) {
                 store.say("\(event.title) is in your calendar, \(when)") { [calendar] _ in calendar.undo(id) }
             } else {
                 store.put(event)
-                store.say(store.demo ? "\(event.title) added, \(when)" : "Saved in Charge only. Calendar access is off.") { $0.data.events?.removeAll { $0.id == event.id } }
+                store.say(rehearsal ? "\(event.title) added, \(when)" : "Saved in Charge only. Calendar access is off.") { $0.data.events?.removeAll { $0.id == event.id } }
             }
             Feel.success(store.data)
             dismiss()

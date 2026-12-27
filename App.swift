@@ -75,7 +75,8 @@ struct Root: View {
         case 1: WeekView()
         case 2: BetterView()
         case 3: ProgressTab(active: tab == 3)
-        default: XPTab(active: tab == 4)
+        case 4: HealthTab(active: tab == 4)
+        default: XPTab(active: tab == 5)
         }
     }
 }
@@ -86,7 +87,7 @@ struct TabBar: View {
     @Binding var tab: Int
     @Namespace private var space
     static let items = [("Today", "battery.75percent"), ("Week", "calendar"),
-                        ("Better", "mountain.2"), ("Progress", "chart.bar"), ("XP", "trophy")]
+                        ("Better", "mountain.2"), ("Progress", "chart.bar"), ("Health", "heart"), ("XP", "trophy")]
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))

@@ -36,12 +36,15 @@ jobs:
           shot day -tab 1 -open month
           shot better -tab 2
           shot progress -tab 3
-          shot xp -tab 4
+          shot health -tab 4
+          shot xp -tab 5
           for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
           shot new-event -tab 1 -open event
           # Settings with the connections on, once with Apple Health in the app and once signed without it
           said() { L=$(xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u); echo "::notice title=$1::$(echo "${L:-nothing logged}" | tr '\n' ';')"; }
+          shot health-again -tab 4
+          said "Health tab"
           xcrun simctl privacy "$ID" grant calendar $APP
           shot connected -open settings -connect YES
           said "With HealthKit"

@@ -3,7 +3,7 @@ import EventKit
 import HealthKit
 import os
 
-private let log = Logger(subsystem: "com.bhoupjl.lxowshbsia", category: "connect")
+private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "charge", category: "connect")
 
 // MARK: - Calendars on this iPhone (iCloud, Google and any other account added to it)
 
@@ -98,6 +98,8 @@ final class PhoneCalendar: ObservableObject {
 @MainActor
 final class Health: ObservableObject {
     struct Workout: Identifiable { var id: UUID, name: String, day: Int, minutes: Int }
+    struct Fact: Identifiable { var id: String, name: String, value: String, note: String? = nil }
+    struct DaySteps: Identifiable { var day: Int, steps: Int; var id: Int { day } }
 
     @Published private(set) var on = UserDefaults.standard.bool(forKey: "health.on")
     /// What went wrong, in words for the settings screen
@@ -106,10 +108,24 @@ final class Health: ObservableObject {
     @Published private(set) var calories: Int?
     @Published private(set) var sleep: Int?
     @Published private(set) var workouts: [Workout] = []
-    var isEmpty: Bool { steps == nil && calories == nil && sleep == nil && workouts.isEmpty }
+    /// For the Health tab. Only things that have data are in here.
+    @Published private(set) var rings: HKActivitySummary?
+    @Published private(set) var week: [DaySteps] = []
+    @Published private(set) var facts: [Fact] = []
+    @Published private(set) var latest: [Fact] = []
+    @Published private(set) var loaded = false
+    /// True when Charge would like to read something iOS hasn't asked about yet
+    @Published private(set) var canAskMore = false
+    var isEmpty: Bool {
+        steps == nil && calories == nil && sleep == nil && workouts.isEmpty && rings == nil && facts.isEmpty && latest.isEmpty
+    }
 
     private let store = HKHealthStore()
-    private let kinds: Set<HKObjectType> = [HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned), HKCategoryType(.sleepAnalysis), HKObjectType.workoutType()]
+    private let kinds: Set<HKObjectType> = Set([
+        .stepCount, .distanceWalkingRunning, .flightsClimbed, .activeEnergyBurned, .basalEnergyBurned, .appleExerciseTime, .timeInDaylight,
+        .heartRate, .restingHeartRate, .walkingHeartRateAverage, .heartRateVariabilitySDNN, .vo2Max, .oxygenSaturation,
+    ].map { (id: HKQuantityTypeIdentifier) -> HKObjectType in HKQuantityType(id) })
+        .union([HKCategoryType(.sleepAnalysis), HKObjectType.workoutType(), HKObjectType.activitySummaryType()])
 
     func turnOn() async {
         trouble = nil
@@ -141,26 +157,112 @@ final class Health: ObservableObject {
     private func keep(_ now: Bool) {
         on = now
         UserDefaults.standard.set(now, forKey: "health.on")
-        if !now { steps = nil; calories = nil; sleep = nil; workouts = [] }
+        if !now {
+            steps = nil; calories = nil; sleep = nil; workouts = []
+            rings = nil; week = []; facts = []; latest = []; loaded = false; canAskMore = false
+        }
     }
 
     func refresh() async {
         guard on else { return }
         let midnight = Day.date(Day.today)
-        let s = await sum(.stepCount, .count(), since: midnight)
-        let c = await sum(.activeEnergyBurned, .kilocalorie(), since: midnight)
+        let s = await sum(.stepCount, .count(), since: midnight).map { Int($0.rounded()) }
+        let c = await sum(.activeEnergyBurned, .kilocalorie(), since: midnight).map { Int($0.rounded()) }
         let z = await asleep()
         let w = await recentWorkouts()
+        let r = await todaysRings()
+        let days = await lastSevenDays()
+        let f = await todaysFacts(calories: c)
+        let l = await latestFacts()
+        let more = (try? await store.statusForAuthorizationRequest(toShare: [], read: kinds)) == .shouldRequest
         // It may have been switched off in the meantime
         guard on else { return }
         steps = s; calories = c; sleep = z; workouts = w
-        log.notice("health read: steps \(s != nil, privacy: .public), workouts \(w.count, privacy: .public)")
+        rings = r; week = days; facts = f; latest = l; canAskMore = more; loaded = true
+        log.notice("health read: steps \(s != nil, privacy: .public), workouts \(w.count, privacy: .public), rings \(r != nil, privacy: .public), more to ask \(more, privacy: .public)")
     }
     /// Health counts a walk once, even when a watch and the phone both saw it
-    private func sum(_ kind: HKQuantityTypeIdentifier, _ unit: HKUnit, since: Date) async -> Int? {
-        let today = HKSamplePredicate.quantitySample(type: HKQuantityType(kind), predicate: HKQuery.predicateForSamples(withStart: since, end: nil, options: .strictStartDate))
+    private func sum(_ kind: HKQuantityTypeIdentifier, _ unit: HKUnit, since: Date, until: Date? = nil) async -> Double? {
+        let today = HKSamplePredicate.quantitySample(type: HKQuantityType(kind), predicate: HKQuery.predicateForSamples(withStart: since, end: until, options: .strictStartDate))
         let found = try? await HKStatisticsQueryDescriptor(predicate: today, options: .cumulativeSum).result(for: store)
-        return (found?.sumQuantity()?.doubleValue(for: unit)).map { Int($0.rounded()) }
+        return found?.sumQuantity()?.doubleValue(for: unit)
+    }
+    private func lastSevenDays() async -> [DaySteps] {
+        var out: [DaySteps] = []
+        for day in Day.today - 6...Day.today {
+            let steps = await sum(.stepCount, .count(), since: Day.date(day), until: Day.date(day + 1)) ?? 0
+            out.append(DaySteps(day: day, steps: Int(steps.rounded())))
+        }
+        return out
+    }
+    private func todaysRings() async -> HKActivitySummary? {
+        var today = Calendar.current.dateComponents([.era, .year, .month, .day], from: Date())
+        today.calendar = Calendar.current
+        let query = HKActivitySummaryQueryDescriptor(predicate: HKQuery.predicateForActivitySummary(with: today))
+        return (try? await query.result(for: store))?.first
+    }
+    private func todaysFacts(calories: Int?) async -> [Fact] {
+        let whole = { (n: Double) -> String in Int(n.rounded()).formatted() }
+        // Kilometers or miles, whichever the Health app is set to
+        let walked = HKQuantityType(.distanceWalkingRunning)
+        let units = try? await store.preferredUnits(for: [walked])
+        let far = units?[walked] ?? HKUnit.mile()
+        let all: [(String, HKQuantityTypeIdentifier, HKUnit, (Double) -> String)] = [
+            ("Walking and running", .distanceWalkingRunning, far, { $0.formatted(.number.precision(.fractionLength(1))) + " " + far.unitString }),
+            ("Resting calories", .basalEnergyBurned, .kilocalorie(), whole),
+            ("Exercise", .appleExerciseTime, .minute(), { whole($0) + " min" }),
+            ("Flights climbed", .flightsClimbed, .count(), whole),
+            ("Time in daylight", .timeInDaylight, .minute(), { whole($0) + " min" }),
+        ]
+        var out: [Fact] = []
+        if let calories, calories > 0 { out.append(Fact(id: "active", name: "Active calories", value: calories.formatted())) }
+        for (name, kind, unit, show) in all {
+            if let n = await sum(kind, unit, since: Day.date(Day.today)), n > 0 { out.append(Fact(id: name, name: name, value: show(n))) }
+        }
+        return out
+    }
+    /// The newest reading of each, if there is one from the last 30 days
+    private func latestFacts() async -> [Fact] {
+        let beats = HKUnit.count().unitDivided(by: .minute())
+        let oxygen = HKUnit(from: "ml/kg*min")
+        let bpm = { (n: Double) -> String in "\(Int(n.rounded())) bpm" }
+        let all: [(String, HKQuantityTypeIdentifier, HKUnit, (Double) -> String)] = [
+            ("Heart rate", .heartRate, beats, bpm),
+            ("Resting heart rate", .restingHeartRate, beats, bpm),
+            ("Walking heart rate", .walkingHeartRateAverage, beats, bpm),
+            ("Heart rate variability", .heartRateVariabilitySDNN, .secondUnit(with: .milli), { "\(Int($0.rounded())) ms" }),
+            ("Cardio fitness (VO₂ max)", .vo2Max, oxygen, { $0.formatted(.number.precision(.fractionLength(1))) }),
+            ("Blood oxygen", .oxygenSaturation, .percent(), { "\(Int(($0 * 100).rounded()))%" }),
+        ]
+        let recent = HKQuery.predicateForSamples(withStart: Day.date(Day.today - 30), end: nil, options: .strictStartDate)
+        var out: [Fact] = []
+        for (name, kind, unit, show) in all {
+            let query = HKSampleQueryDescriptor(predicates: [.quantitySample(type: HKQuantityType(kind), predicate: recent)],
+                                                sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1)
+            guard let s = (try? await query.result(for: store))?.first else { continue }
+            let day = Day.index(s.endDate)
+            let when = day == Day.today ? s.endDate.formatted(date: .omitted, time: .shortened) : day == Day.today - 1 ? "Yesterday" : Day.short(day)
+            out.append(Fact(id: name, name: name, value: show(s.quantity.doubleValue(for: unit)), note: when))
+        }
+        return out
+    }
+    /// Made-up numbers for the screenshots, never saved
+    func showSample() {
+        let r = HKActivitySummary()
+        r.activeEnergyBurned = HKQuantity(unit: .kilocalorie(), doubleValue: 340)
+        r.activeEnergyBurnedGoal = HKQuantity(unit: .kilocalorie(), doubleValue: 500)
+        r.appleExerciseTime = HKQuantity(unit: .minute(), doubleValue: 22)
+        r.exerciseTimeGoal = HKQuantity(unit: .minute(), doubleValue: 30)
+        r.appleStandHours = HKQuantity(unit: .count(), doubleValue: 8)
+        r.standHoursGoal = HKQuantity(unit: .count(), doubleValue: 12)
+        on = true
+        steps = 6_420; calories = 340; rings = r
+        week = [7_200, 4_900, 9_800, 6_100, 11_300, 8_050, 6_420].enumerated().map { DaySteps(day: Day.today - 6 + $0.offset, steps: $0.element) }
+        facts = [Fact(id: "a", name: "Active calories", value: "340"), Fact(id: "d", name: "Walking and running", value: "4.6 km"), Fact(id: "e", name: "Exercise", value: "22 min")]
+        latest = [Fact(id: "h", name: "Heart rate", value: "72 bpm", note: "3:40 PM"), Fact(id: "r", name: "Resting heart rate", value: "58 bpm", note: "Yesterday")]
+        workouts = [Workout(id: UUID(), name: "Basketball", day: Day.today - 1, minutes: 45)]
+        loaded = true
+        log.notice("health sample: shown")
     }
     /// Minutes asleep since 6 pm yesterday
     private func asleep() async -> Int? {
@@ -244,7 +346,7 @@ struct ConnectSections: View {
                     .font(.footnote).foregroundStyle(Ink.soft)
             }
         } header: { Text("Apple and Google Health") } footer: {
-            Text(health.trouble ?? "Reads your steps, active calories, sleep and workouts. Charge doesn't change them.")
+            Text(health.trouble ?? "Reads your rings, activity, heart, sleep and workouts for the Health tab. Charge doesn't change them.")
         }
     }
     private var settingsButton: some View {

@@ -12,6 +12,7 @@ struct TodayView: View {
     /// What's typed at the top of the day, and whether something with a time is a task instead of an event
     @State private var typed = ""
     @State private var asTask = false
+    @FocusState private var adding: Bool
 
     enum Entry: Identifiable {
         case block(Block), todo(Todo), school, event(Event)
@@ -68,41 +69,46 @@ struct TodayView: View {
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
-        Screen(title: nil) {
-            HStack {
-                Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium))
-                Spacer()
-                Text("Level \(store.level.number)").font(.subheadline.weight(.medium))
-                Button { settings = true } label: { Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Circle()) }
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .buttonStyle(Press())
-                    .accessibilityLabel("Settings")
-            }
-            .padding(.top, 4)
-
-            VStack(alignment: .leading, spacing: 10) {
-                RollingNumber(motion: motion, size: 132)
-                ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
-                    .animation(.smooth(duration: 0.35), value: line)
-            }
-
-            VStack(spacing: 8) {
-                BatteryControl(motion: motion) {
-                    Feel.ready(store.data)
-                } done: {
-                    store.setEnergy(Int(motion.line.rounded()))
-                    Feel.tap(store.data)
+        ScrollViewReader { page in
+            Screen(title: nil) {
+                HStack {
+                    Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text("Level \(store.level.number)").font(.subheadline.weight(.medium))
+                    Button { settings = true } label: { Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Circle()) }
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .buttonStyle(Press())
+                        .accessibilityLabel("Settings")
                 }
-                // 15% sits under the lowest point the bar goes to, not under the empty edge
-                Text("100%").padding(.trailing, 18).frame(maxWidth: .infinity, alignment: .trailing)
-                    .overlay {
-                        GeometryReader { g in Text("15%").fixedSize().position(x: 7 + (g.size.width - 25) * 0.15, y: g.size.height / 2) }
-                    }
-                    .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
-            }
+                .padding(.top, 4)
 
-            // Once a minute, so "in 25 min" keeps counting
-            TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color) }
+                VStack(alignment: .leading, spacing: 10) {
+                    RollingNumber(motion: motion, size: 132)
+                    ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
+                        .animation(.smooth(duration: 0.35), value: line)
+                }
+
+                VStack(spacing: 8) {
+                    BatteryControl(motion: motion) {
+                        Feel.ready(store.data)
+                    } done: {
+                        store.setEnergy(Int(motion.line.rounded()))
+                        Feel.tap(store.data)
+                    }
+                    // 15% sits under the lowest point the bar goes to, not under the empty edge
+                    Text("100%").padding(.trailing, 18).frame(maxWidth: .infinity, alignment: .trailing)
+                        .overlay {
+                            GeometryReader { g in Text("15%").fixedSize().position(x: 7 + (g.size.width - 25) * 0.15, y: g.size.height / 2) }
+                        }
+                        .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
+                }
+
+                // Once a minute, so "in 25 min" keeps counting
+                TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color) }
+            }
+            // Keeps what it understood, and Add, above the keyboard
+            .onChange(of: adding) { _, on in if on { showAdder(page, after: 0.35) } }
+            .onChange(of: typed) { _, _ in if adding { showAdder(page, after: 0.05) } }
         }
         .onAppear {
             motion.calm = calm
@@ -132,6 +138,13 @@ struct TodayView: View {
                 motion.move(to: 18)
             default: break
             }
+        }
+    }
+
+    private func showAdder(_ page: ScrollViewProxy, after wait: Double) {
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            withAnimation(.smooth(duration: 0.3)) { page.scrollTo("adder", anchor: .bottom) }
         }
     }
 
@@ -204,26 +217,29 @@ struct TodayView: View {
     }
 
     /// Type a sentence and see what it becomes before you add it
-    @ViewBuilder private func adder(_ color: Color) -> some View {
+    private func adder(_ color: Color) -> some View {
         let read = Reader(typed)
-        TextField("Add something", text: $typed, prompt: Text("Add something, like dentist tue 4pm").foregroundStyle(Ink.soft))
-            .submitLabel(.done).onSubmit { add(read) }
-        if !read.title.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                if read.timed {
-                    Picker("Kind", selection: $asTask) { Text("Event").tag(false); Text("Task").tag(true) }.pickerStyle(.segmented)
-                }
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(read.title).font(.body.weight(.semibold))
-                        Text(meaning(read)).font(.footnote).foregroundStyle(Ink.soft)
+        return VStack(alignment: .leading, spacing: 14) {
+            TextField("Add something", text: $typed, prompt: Text("Add something, like dentist tue 4pm").foregroundStyle(Ink.soft))
+                .submitLabel(.done).focused($adding).onSubmit { add(read) }
+            if !read.title.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    if read.timed {
+                        Picker("Kind", selection: $asTask) { Text("Event").tag(false); Text("Task").tag(true) }.pickerStyle(.segmented)
                     }
-                    Spacer(minLength: 0)
-                    Button { add(read) } label: { Text("Add").font(.headline).foregroundStyle(Ink.dark).padding(.horizontal, 8) }.buttonStyle(.glassProminent)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(read.title).font(.body.weight(.semibold))
+                            Text(meaning(read)).font(.footnote).foregroundStyle(Ink.soft)
+                        }
+                        Spacer(minLength: 0)
+                        Button { add(read) } label: { Text("Add").font(.headline).foregroundStyle(Ink.dark).padding(.horizontal, 8) }.buttonStyle(.glassProminent)
+                    }
                 }
+                .transition(.opacity)
             }
-            .transition(.opacity)
         }
+        .id("adder")
     }
     private func meaning(_ r: Reader) -> String {
         if r.due, let day = r.day { return "Homework, due " + Day.name(day).lowercasedIfRelative }

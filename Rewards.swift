@@ -18,7 +18,8 @@ struct NoticeBar: View {
             }
         }
         .padding(.leading, 18).padding(.trailing, notice.undo == nil ? 18 : 6)
-        .glassEffect(.regular, in: .capsule)
+        // Dark enough to read over the lists it covers
+        .glassEffect(.regular.tint(.black.opacity(0.5)), in: .capsule)
         .padding(.horizontal, Card.side)
         .task {
             AccessibilityNotification.Announcement(notice.text).post()

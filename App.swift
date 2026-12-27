@@ -28,7 +28,7 @@ struct Root: View {
             Tab("Today", systemImage: "battery.75percent", value: 0) { TodayView() }
             Tab("To-Do", systemImage: "checklist", value: 1) { TodoView() }
             Tab("Week", systemImage: "calendar", value: 2) { WeekView() }
-            Tab("Better", systemImage: "figure.mind.and.body", value: 3) { BetterView() }
+            Tab("Better", systemImage: "mountain.2", value: 3) { BetterView() }
             Tab("Progress", systemImage: "chart.bar", value: 4) { ProgressTab() }
         }
         .tint(energyColor(Double(store.data.energy)))
@@ -59,7 +59,9 @@ struct Backdrop: View {
                         .blur(radius: store.data.background == "own" ? 9 : 0, opaque: true)
                 }
             }
-            .overlay(Color.black.opacity(store.data.background == "denali" ? 0.22 : 0.42))
+            // The light goes down with your battery
+            .overlay(Color.black.opacity((store.data.background == "denali" ? 0.12 : 0.34) + 0.32 * Double(100 - store.data.energy) / 85))
+            .animation(.easeOut(duration: 0.7), value: store.data.energy)
             .clipped()
             .ignoresSafeArea()
             .accessibilityHidden(true)
@@ -72,7 +74,7 @@ struct Screen<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let title { Text(title).font(.system(size: 34, weight: .bold).width(.condensed)).padding(.top, 8) }
+                if let title { Text(title).font(.display(38)).padding(.top, 8) }
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,12 +100,12 @@ struct Heading: View {
         HStack(alignment: .firstTextBaseline) {
             Text(text).font(.headline)
             Spacer()
-            Text(side).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText())
+            Text(side).font(.subheadline).foregroundStyle(Ink.soft).contentTransition(.numericText())
         }
     }
 }
 
-struct Hairline: View { var body: some View { Rectangle().fill(.white.opacity(0.14)).frame(height: 0.5) } }
+struct Hairline: View { var body: some View { Rectangle().fill(Ink.line).frame(height: 0.5) } }
 
 /// The tick draws itself
 struct Check: View {
@@ -122,7 +124,7 @@ struct Check: View {
         ZStack {
             Circle().strokeBorder(.white.opacity(on ? 0 : 0.55), lineWidth: 1.6)
             Circle().fill(color).scaleEffect(on ? 1 : 0.2).opacity(on ? 1 : 0)
-            Mark().trim(from: 0, to: on ? 1 : 0).stroke(.black.opacity(0.8), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            Mark().trim(from: 0, to: on ? 1 : 0).stroke(Ink.dark, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
         }
         .frame(width: 26, height: 26)
         .animation(.spring(duration: 0.35, bounce: 0.3), value: on)
@@ -153,7 +155,7 @@ struct BigButton: View {
     init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(title).font(.headline).foregroundStyle(.black.opacity(0.85)).frame(maxWidth: .infinity).padding(.vertical, 8)
+            Text(title).font(.headline).foregroundStyle(Ink.dark).frame(maxWidth: .infinity).padding(.vertical, 8)
         }
         .buttonStyle(.glassProminent)
     }
@@ -202,7 +204,7 @@ struct SettingsView: View {
                 } footer: {
                     Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, and 8 pm the night before homework is due.")
                 }
-                Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(.secondary) }
+                Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

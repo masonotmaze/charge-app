@@ -19,12 +19,6 @@ enum Feel {
     }
 }
 
-/// Green when full, through yellow and orange, to a soft red at 15.
-func energyColor(_ e: Double) -> Color {
-    let t = min(1, max(0, (e - 15) / 85))
-    return Color(hue: 0.015 + 0.355 * t, saturation: 0.70 - 0.12 * t, brightness: 0.95 - 0.12 * t)
-}
-
 // MARK: - Motion
 
 /// `line` is where the finger is. `shown` is what the fill and the number show.
@@ -33,6 +27,9 @@ func energyColor(_ e: Double) -> Color {
 final class EnergyMotion: ObservableObject {
     @Published private(set) var line: Double
     @Published private(set) var shown: Double
+    /// How far the liquid's edge bends. It keeps rocking for a moment after a quick move.
+    private(set) var slosh = 0.0
+    private var sloshSpeed = 0.0
     var stepped: (Int) -> Void = { _ in }
     var calm = false
     private var speed = 0.0
@@ -62,7 +59,7 @@ final class EnergyMotion: ObservableObject {
         l.add(to: .main, forMode: .common)
         link = l
     }
-    private func stop() { link?.invalidate(); link = nil; chasing = false; finger = 0; speed = 0 }
+    private func stop() { link?.invalidate(); link = nil; chasing = false; finger = 0; speed = 0; slosh = 0; sloshSpeed = 0 }
 
     private func frame() {
         let now = CACurrentMediaTime()
@@ -73,7 +70,7 @@ final class EnergyMotion: ObservableObject {
         let gap = line - shown
 
         if calm {
-            shown = line
+            shown = line; slosh = 0; sloshSpeed = 0
         } else {
             if finger > 110, !chasing, abs(gap) > 4 { chasing = true; holdUntil = now + 0.32 }
             if now >= holdUntil {
@@ -87,10 +84,15 @@ final class EnergyMotion: ObservableObject {
                 }
                 shown = min(100, max(15, shown))
             }
+            let pull = min(15, max(-15, speed * 0.09))
+            for _ in 0..<4 {
+                sloshSpeed += ((pull - slosh) * 260 - sloshSpeed * 9) * dt / 4
+                slosh += sloshSpeed * dt / 4
+            }
         }
         let whole = Int(shown.rounded())
         if whole != lastStep { lastStep = whole; stepped(whole) }
-        if abs(line - shown) < 0.02, abs(speed) < 0.5, now >= holdUntil {
+        if abs(line - shown) < 0.02, abs(speed) < 0.5, now >= holdUntil, calm || (abs(slosh) < 0.15 && abs(sloshSpeed) < 2) {
             shown = line
             chasing = false
             if finger < 1 { stop() }
@@ -136,15 +138,35 @@ struct RollingNumber: View {
                 digit(b).offset(y: (1 - part) * height)
             }
             .frame(width: size * 0.47, height: height)
-            .clipped()
+            // Digits fade as they turn away, like the edge of a dial
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         }
         private func digit(_ n: Int) -> some View {
-            Text(verbatim: "\(n)").font(.system(size: size, weight: .semibold).width(.condensed).monospacedDigit()).fixedSize()
+            Text(verbatim: "\(n)").font(.display(size, .medium).monospacedDigit()).fixedSize()
         }
     }
 }
 
 // MARK: - The battery
+
+/// Liquid in a tube: square to the walls, with a front edge that bends as it moves
+struct Liquid: Shape {
+    var bend: CGFloat
+    func path(in r: CGRect) -> Path {
+        let left = min(19, r.width / 2), right = min(9, r.width / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: left, y: 0))
+        p.addLine(to: CGPoint(x: r.width - right, y: 0))
+        p.addQuadCurve(to: CGPoint(x: r.width, y: right), control: CGPoint(x: r.width, y: 0))
+        p.addQuadCurve(to: CGPoint(x: r.width, y: r.height - right), control: CGPoint(x: r.width + bend * 2, y: r.height / 2))
+        p.addQuadCurve(to: CGPoint(x: r.width - right, y: r.height), control: CGPoint(x: r.width, y: r.height))
+        p.addLine(to: CGPoint(x: left, y: r.height))
+        p.addArc(center: CGPoint(x: left, y: r.height - left), radius: left, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: 0, y: left))
+        p.addArc(center: CGPoint(x: left, y: left), radius: left, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        return p
+    }
+}
 
 struct BatteryControl: View {
     @ObservedObject var motion: EnergyMotion
@@ -160,16 +182,19 @@ struct BatteryControl: View {
                 let fill = full * motion.shown / 100
                 let line = full * motion.line / 100
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 19, style: .continuous)
-                        .fill(color)
-                        .frame(width: max(30, fill))
-                        .padding(inset)
-                    // The line you hold
+                    ZStack(alignment: .topLeading) {
+                        Liquid(bend: motion.slosh).fill(color)
+                        // Light catching the top of the glass
+                        Capsule().fill(.white.opacity(0.38)).frame(height: 3).padding(.horizontal, 16).padding(.top, 7).blur(radius: 0.8)
+                    }
+                    .frame(width: max(34, fill))
+                    .padding(inset)
+                    // The line you hold. Dark on the liquid, white when it runs ahead of it.
+                    let ahead = motion.line > motion.shown + 2
                     Capsule()
-                        .fill(.white)
-                        .frame(width: grab == nil ? 4 : 6, height: geo.size.height * (grab == nil ? 0.42 : 0.66))
-                        .shadow(color: .black.opacity(0.35), radius: 2)
-                        .offset(x: inset + line - 14)
+                        .fill(ahead ? Color.white : Ink.dark.opacity(0.72))
+                        .frame(width: grab == nil ? 4 : 6, height: geo.size.height * (grab == nil ? 0.4 : 0.62))
+                        .offset(x: inset + line - 16)
                         .animation(.spring(duration: 0.25), value: grab == nil)
                 }
                 .frame(maxHeight: .infinity)
@@ -189,7 +214,7 @@ struct BatteryControl: View {
                         }
                 )
             }
-            .frame(height: 104)
+            .frame(height: 108)
             .glassEffect(.regular, in: .rect(cornerRadius: 26))
             Capsule().fill(motion.shown > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
         }

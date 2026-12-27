@@ -126,7 +126,7 @@ enum Plan {
     }
     static func read(_ e: Int) -> Int { slide(e, 5, 20, 30) }
     static func study(_ e: Int) -> Int { slide(e, 5, 20, 35) }
-    static func workout(_ e: Int) -> Int { slide(e, 5, 10, 35) }
+    static func workout(_ e: Int, rest: Bool = false) -> Int { rest ? min(8, slide(e, 3, 5, 8)) : slide(e, 5, 10, 35) }
     static func outside(_ e: Int) -> Int { slide(e, 0, 10, 20) }
     /// Room left for to-dos on top of the blocks
     static func todoRoom(_ e: Int) -> Int { slide(e, 10, 45, 90) }
@@ -138,11 +138,11 @@ enum Plan {
 
     static func summary(_ e: Int) -> String {
         switch e {
-        case ..<25: return "Low power. Small things, then rest."
-        case ..<50: return "Easy day. Keep it light."
-        case ..<75: return "Half day. What matters stays."
-        case ..<95: return "Good day. Most of it fits."
-        default: return "Full day. Everything fits."
+        case ..<25: return "Small things today, then rest."
+        case ..<50: return "A light day."
+        case ..<75: return "About half a day. The important things stay."
+        case ..<95: return "Most of your list fits."
+        default: return "Your whole list fits."
         }
     }
 }
@@ -289,6 +289,16 @@ final class Store: ObservableObject {
         data.todos.filter { $0.homework && $0.doneOn == nil }.min { ($0.due ?? .max) < ($1.due ?? .max) }
     }
 
+    /// The homework already covered by the homework timer isn't listed or counted a second time.
+    var extras: [Todo] { todos(on: today).filter { $0.id != nextHomework?.id } }
+    /// Homework due tomorrow gets the time it needs, even on a low battery.
+    private var studyMinutes: Int {
+        let plan = Plan.study(data.energy)
+        guard let h = nextHomework, h.stays(on: today) else { return plan }
+        return max(plan, h.minutes)
+    }
+    var allDone: Bool { blocks.allSatisfy(isDone) && extras.allSatisfy { $0.doneOn != nil } }
+
     // MARK: Blocks
 
     var blocks: [Block] {
@@ -297,14 +307,14 @@ final class Store: ObservableObject {
         var study = "Go over today's notes"
         if let h = nextHomework { study = h.title + (h.due.map { ", due " + Day.name($0).lowercasedIfRelative } ?? "") }
         let session = Trainer.session(data, day: today)
-        list.append(Block(kind: .workout, title: session.title, detail: session.summary, minutes: Plan.workout(e)))
+        list.append(Block(kind: .workout, title: session.title, detail: session.summary, minutes: Plan.workout(e, rest: isRestDay)))
         let out = Plan.outside(e)
         if out >= 3 {
             let kind = Plan.outsideKind(energy: e, day: today, rest: isRestDay)
             let detail = ["Walk": "Easy pace, outside", "Run": "Slow enough to talk", "Basketball": "Handles, then layups, then shots"][kind] ?? ""
             list.append(Block(kind: .outside, title: kind, detail: detail, minutes: out))
         }
-        list.append(Block(kind: .study, title: nextHomework == nil ? "Study" : "Homework", detail: study, minutes: Plan.study(e)))
+        list.append(Block(kind: .study, title: nextHomework == nil ? "Study" : "Homework", detail: study, minutes: studyMinutes))
         return list
     }
     func isDone(_ b: Block) -> Bool { data.finished[today]?.contains(b.id) ?? false }
@@ -365,6 +375,7 @@ final class Store: ObservableObject {
             if i < 9 { d.finished[t - i] = ["read", "workout"] }
         }
         d.xp = 640
+        d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "curl", sets: [SetLog(reps: 12, weight: 8), SetLog(reps: 10, weight: 8)])]

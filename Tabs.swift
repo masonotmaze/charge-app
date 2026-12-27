@@ -19,17 +19,17 @@ struct TodoRow: View {
             Button { withAnimation(.spring(duration: 0.4)) { store.toggle(todo) } } label: {
                 Check(on: todo.doneOn != nil, color: energyColor(Double(store.data.energy))).frame(width: 34, height: 40).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Press())
             .accessibilityLabel(todo.doneOn == nil ? "Mark \(todo.title) done" : "Mark \(todo.title) not done")
             Button(action: edit) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(todo.title).strikethrough(todo.doneOn != nil).multilineTextAlignment(.leading)
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                    Text(note).font(.footnote).foregroundStyle(Ink.soft)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Press())
         }
         .opacity(todo.doneOn == nil ? 1 : 0.6)
         .contextMenu {
@@ -50,21 +50,21 @@ struct TodoView: View {
     var body: some View {
         Screen(title: "To-Do") {
             HStack(spacing: 10) {
-                TextField("Add something for today", text: $text)
+                TextField("Add a task", text: $text, prompt: Text("Add a task for today").foregroundStyle(Ink.soft))
                     .focused($typing).submitLabel(.done).onSubmit(add)
                     .padding(.horizontal, 18).frame(height: 50)
                     .glassEffect(.regular.interactive(), in: .capsule)
                 Button { if text.isEmpty { editing = Todo(day: store.today, homework: true) } else { add() } } label: {
                     Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 50, height: 50)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(text.isEmpty ? "New homework" : "Add")
             }
             let today = store.todos(on: store.today)
             let open = today.filter { $0.doneOn == nil }, done = today.filter { $0.doneOn != nil }
             let later = (1...60).flatMap { store.todos(on: store.today + $0) }.filter { $0.doneOn == nil }
-            list("Today", open, empty: "Nothing left today. Type above, or tap plus to add homework with a due date.")
+            list("Today", open, empty: "Nothing left today. Type a task above, or tap plus for homework with a due date.")
             if !later.isEmpty { list("Later", later, empty: "") }
             if !done.isEmpty { list("Done today", done, empty: "") }
         }
@@ -74,7 +74,7 @@ struct TodoView: View {
     private func list(_ title: String, _ items: [Todo], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Heading(text: title, side: items.isEmpty ? "" : "\(items.reduce(0) { $0 + $1.minutes }) min")
-            if items.isEmpty { Text(empty).foregroundStyle(.secondary) }
+            if items.isEmpty { Text(empty).foregroundStyle(Ink.soft) }
             ForEach(items) { t in
                 Hairline()
                 TodoRow(todo: t) { editing = t }
@@ -134,33 +134,55 @@ struct WeekView: View {
 
     var body: some View {
         Screen(title: "Week") {
-            Text("Hold a task and drag it to another day.").foregroundStyle(.white.opacity(0.8))
-            ForEach(0..<7, id: \.self) { i in
-                let day = store.today + i
-                let items = store.todos(on: day)
-                VStack(alignment: .leading, spacing: 10) {
-                    Heading(text: Day.name(day), side: Day.short(day))
-                    if items.isEmpty { Text(store.data.restDays.contains(Day.weekday(day)) ? "Free. Rest day for workouts." : "Free").font(.subheadline).foregroundStyle(.secondary) }
-                    ForEach(items) { t in
-                        TodoRow(todo: t) { editing = t }
-                            .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(0..<7, id: \.self) { i in
+                    if i > 0 { Hairline() }
+                    dayRow(store.today + i)
                 }
-                .panel()
-                .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.tint, lineWidth: over == day ? 2 : 0) }
-                .scaleEffect(over == day ? 1.02 : 1)
-                .animation(.spring(duration: 0.3), value: over)
-                .dropDestination(for: String.self) { ids, _ in
-                    guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
-                    withAnimation(.spring(duration: 0.45)) { store.move(id, to: day) }
-                    Feel.tap(store.data)
-                    return true
-                } isTargeted: { on in
-                    if on { over = day } else if over == day { over = nil }
+            }
+            .panel()
+            Text("Hold a task, then drag it to another day.").font(.footnote).foregroundStyle(Ink.soft)
+        }
+        .sheet(item: $editing) { TodoEditor(todo: $0) }
+    }
+
+    /// One page of a calendar: the date on the left, what's on it to the right
+    private func dayRow(_ day: Int) -> some View {
+        let items = store.todos(on: day), now = day == store.today
+        let color = energyColor(Double(store.data.energy))
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(Day.date(day).formatted(.dateTime.day())).font(.display(34, .medium).monospacedDigit())
+                Text(Day.date(day).formatted(.dateTime.weekday(.abbreviated))).font(.footnote.weight(.medium))
+            }
+            .foregroundStyle(now ? color : .white)
+            .frame(width: 44, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Day.name(day) + ", " + Day.short(day))
+            VStack(alignment: .leading, spacing: 8) {
+                if items.isEmpty {
+                    Text(store.data.restDays.contains(Day.weekday(day)) ? "Free, and a rest day" : "Free")
+                        .foregroundStyle(Ink.soft).frame(minHeight: 44)
+                }
+                ForEach(items) { t in
+                    TodoRow(todo: t) { editing = t }
+                        .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
                 }
             }
         }
-        .sheet(item: $editing) { TodoEditor(todo: $0) }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RoundedRectangle(cornerRadius: 14).fill(color.opacity(over == day ? 0.28 : 0)).padding(.horizontal, -8) }
+        .contentShape(Rectangle())
+        .animation(.spring(duration: 0.3), value: over)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
+            withAnimation(.spring(duration: 0.45)) { store.move(id, to: day) }
+            Feel.tap(store.data)
+            return true
+        } isTargeted: { on in
+            if on { over = day } else if over == day { over = nil }
+        }
     }
 }
 
@@ -215,11 +237,11 @@ struct BetterView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .contextMenu { Button("Delete", role: .destructive) { withAnimation { store.data.habits.removeAll { $0.id == h.id } } } }
             }
             Hairline()
-            TextField("Add a habit", text: $habit).submitLabel(.done).onSubmit {
+            TextField("Add a habit", text: $habit, prompt: Text("Add a habit").foregroundStyle(Ink.soft)).submitLabel(.done).onSubmit {
                 let t = habit.trimmingCharacters(in: .whitespaces)
                 if !t.isEmpty { withAnimation { store.data.habits.append(Habit(title: t)) } }
                 habit = ""
@@ -245,17 +267,17 @@ struct BetterView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(g.title).multilineTextAlignment(.leading)
                             Meter(part: Double(g.now) / Double(max(1, g.target)), color: color)
-                            Text("\(g.now) of \(g.target) \(g.unit)").font(.footnote).foregroundStyle(.secondary).contentTransition(.numericText(value: Double(g.now)))
+                            Text("\(g.now) of \(g.target) \(g.unit)").font(.footnote).foregroundStyle(Ink.soft).contentTransition(.numericText(value: Double(g.now)))
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Press())
                     Button {
                         guard let i = store.data.goals.firstIndex(where: { $0.id == g.id }), g.now < g.target else { return }
                         withAnimation(.snappy) { store.data.goals[i].now += 1 }
                         if g.now + 1 == g.target { Feel.success(store.data) } else { Feel.tap(store.data) }
                     } label: { Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).frame(width: 42, height: 42) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                         .glassEffect(.regular.interactive(), in: .circle)
                         .accessibilityLabel("Add one to \(g.title)")
                 }
@@ -270,7 +292,7 @@ struct BetterView: View {
         VStack(alignment: .leading, spacing: 14) {
             Heading(text: "Journal", side: written == nil ? "" : "Saved")
             Text(question).font(.title3.weight(.medium))
-            TextField("Write a line or two", text: $answer, axis: .vertical).lineLimit(3...8)
+            TextField("Answer", text: $answer, prompt: Text("Write a line or two").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(3...8)
             Hairline()
             Picker("How was today?", selection: $mood) {
                 ForEach(0..<5, id: \.self) { Text(Self.moods[$0]).tag($0) }
@@ -281,7 +303,7 @@ struct BetterView: View {
             ForEach(store.data.journal.filter { $0.day != store.today }.suffix(3).reversed()) { e in
                 Hairline()
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(Day.name(e.day)), \(Self.moods[min(4, max(0, e.mood))].lowercased())").font(.footnote).foregroundStyle(.secondary)
+                    Text("\(Day.name(e.day)), \(Self.moods[min(4, max(0, e.mood))].lowercased())").font(.footnote).foregroundStyle(Ink.soft)
                     Text(e.text)
                 }
             }
@@ -336,6 +358,7 @@ struct GoalEditor: View {
 struct ProgressTab: View {
     @EnvironmentObject private var store: Store
     @State private var grown = false
+    @State private var touched: Date?
     private var days: [Int] { Array((store.today - 13)...store.today) }
 
     var body: some View {
@@ -343,9 +366,9 @@ struct ProgressTab: View {
         let level = store.level
         Screen(title: "Progress") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Level \(level.number)").font(.system(size: 54, weight: .bold).width(.condensed)).contentTransition(.numericText())
+                Text("Level \(level.number)").font(.display(72, .medium)).contentTransition(.numericText())
                 Meter(part: grown ? Double(level.into) / Double(level.size) : 0, color: color, height: 16)
-                Text("\(level.size - level.into) XP to level \(level.number + 1). Finishing everything earns the same bonus on low days and full days.")
+                Text("\(level.size - level.into) XP to level \(level.number + 1). Finish your whole day for 50 extra, at any battery level.")
                     .font(.footnote).foregroundStyle(.white.opacity(0.8))
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -358,40 +381,42 @@ struct ProgressTab: View {
             .panel()
 
             VStack(alignment: .leading, spacing: 12) {
-                Heading(text: "Energy", side: "Last 14 days")
+                let picked = touched.map(Day.index)
+                Heading(text: "Last 14 days", side: picked.map { d in
+                    "\(Day.short(d)): \(store.data.minutesByDay[d] ?? 0) min" + (store.data.energyByDay[d].map { " at \($0)%" } ?? "")
+                } ?? "")
                 Chart(days, id: \.self) { d in
-                    if let e = store.data.energyByDay[d] {
-                        BarMark(x: .value("Day", Day.date(d), unit: .day), y: .value("Energy", grown ? e : 0), width: .fixed(12))
-                            .foregroundStyle(energyColor(Double(e))).cornerRadius(4)
+                    BarMark(x: .value("Day", Day.date(d), unit: .day), y: .value("Minutes", grown ? store.data.minutesByDay[d] ?? 0 : 0), width: .ratio(0.62))
+                        .foregroundStyle(energyColor(Double(store.data.energyByDay[d] ?? 15)))
+                        .opacity(picked == nil || picked == d ? 1 : 0.4)
+                        .cornerRadius(5)
+                }
+                .chartXSelection(value: $touched)
+                .chartXScale(domain: Day.date(store.today - 13)...Day.date(store.today + 1))
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day)) { _ in AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true).foregroundStyle(Ink.soft) }
+                }
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                        AxisGridLine().foregroundStyle(Ink.line)
+                        AxisValueLabel().foregroundStyle(Ink.soft)
                     }
                 }
-                .chartYScale(domain: 0...100)
-                .chartYAxis { AxisMarks(values: [15, 59, 100]) }
-                .chartXScale(domain: Day.date(store.today - 13)...Day.date(store.today + 1))
-                .frame(height: 150)
-            }
-            .panel()
-
-            VStack(alignment: .leading, spacing: 12) {
-                Heading(text: "Minutes finished", side: "Last 14 days")
-                Chart(days, id: \.self) { d in
-                    BarMark(x: .value("Day", Day.date(d), unit: .day), y: .value("Minutes", grown ? store.data.minutesByDay[d] ?? 0 : 0), width: .fixed(12))
-                        .foregroundStyle(.white.opacity(0.85)).cornerRadius(4)
-                }
-                .chartXScale(domain: Day.date(store.today - 13)...Day.date(store.today + 1))
-                .frame(height: 130)
+                .frame(height: 170)
+                Text("Taller bars mean more minutes. The color is that day's battery. Touch a bar for details.")
+                    .font(.footnote).foregroundStyle(Ink.soft)
             }
             .panel()
 
             VStack(alignment: .leading, spacing: 12) {
                 Heading(text: "Runs, walks and basketball")
-                if store.data.outside.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
+                if store.data.outside.isEmpty { Text("Nothing logged yet.").foregroundStyle(Ink.soft) }
                 ForEach(store.data.outside.suffix(8).reversed()) { o in
                     Hairline()
                     VStack(alignment: .leading, spacing: 2) {
                         fact(o.kind, "\(o.minutes) min")
                         let extra = [Day.short(o.day), o.miles.map { String(format: "%.1f miles", $0) }, o.calories.map { "\($0) calories" }].compactMap { $0 }
-                        Text(extra.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
+                        Text(extra.joined(separator: ", ")).font(.footnote).foregroundStyle(Ink.soft)
                     }
                 }
             }

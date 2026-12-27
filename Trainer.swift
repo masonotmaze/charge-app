@@ -76,7 +76,7 @@ struct Exercise: Identifiable {
 
 struct Figure: View {
     var exercise: Exercise
-    var color: Color = .white
+    var color: Color = energyColor(100)
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -102,38 +102,72 @@ struct Figure: View {
             let h = max(0, part * part - half * half).squareRoot() * side
             return CGPoint(x: (a.x + b.x) / 2 - dy / d * h, y: (a.y + b.y) / 2 + dx / d * h)
         }
-        func line(_ pts: [CGPoint], _ width: Double, _ c: Color) {
-            var path = Path()
-            path.addLines(pts.map(at))
-            g.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: width * s, lineCap: .round, lineJoin: .round))
+        /// A limb that gets thinner towards the end
+        func limb(_ a: CGPoint, _ b: CGPoint, _ ra: Double, _ rb: Double, _ c: Color) {
+            let p = at(a), q = at(b), r1 = ra * s, r2 = rb * s
+            let dx = q.x - p.x, dy = q.y - p.y, d = max(0.001, (dx * dx + dy * dy).squareRoot())
+            let nx = -dy / d, ny = dx / d
+            var body = Path()
+            body.move(to: CGPoint(x: p.x + nx * r1, y: p.y + ny * r1))
+            body.addLine(to: CGPoint(x: q.x + nx * r2, y: q.y + ny * r2))
+            body.addLine(to: CGPoint(x: q.x - nx * r2, y: q.y - ny * r2))
+            body.addLine(to: CGPoint(x: p.x - nx * r1, y: p.y - ny * r1))
+            body.closeSubpath()
+            g.fill(body, with: .color(c))
+            g.fill(Path(ellipseIn: CGRect(x: p.x - r1, y: p.y - r1, width: 2 * r1, height: 2 * r1)), with: .color(c))
+            g.fill(Path(ellipseIn: CGRect(x: q.x - r2, y: q.y - r2, width: 2 * r2, height: 2 * r2)), with: .color(c))
         }
-        func dumbbell(_ hand: CGPoint) {
-            let c = at(hand), r = s * 0.034
-            g.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
-            g.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.4, y: c.y - r * 0.4, width: r * 0.8, height: r * 0.8)), with: .color(.black.opacity(0.55)))
+        func part(_ a: CGPoint, _ b: CGPoint, _ t: Double) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+
+        let faceDown = pose.hip.y > 0.7 && pose.foot.x < 0.3
+        func leg(_ foot: CGPoint, _ shade: Double) {
+            let knee = joint(pose.hip, foot, 0.17, -1)
+            let ankle = part(foot, knee, 0.08)
+            limb(pose.hip, knee, 0.043, 0.031, Ink.skin.mix(with: .black, by: shade))
+            limb(knee, ankle, 0.031, 0.018, Ink.skin.mix(with: .black, by: shade))
+            limb(pose.hip, part(pose.hip, knee, 0.62), 0.046, 0.041, Ink.shorts.mix(with: .black, by: shade))
+            let toe = faceDown ? CGPoint(x: foot.x + 0.012, y: foot.y + 0.03) : CGPoint(x: foot.x + 0.05, y: foot.y + 0.012)
+            limb(CGPoint(x: foot.x - 0.006, y: foot.y + 0.004), toe, 0.021, 0.016, Color.white.mix(with: .black, by: shade))
+        }
+        func arm(_ hand: CGPoint, _ shade: Double) {
+            let elbow = joint(pose.neck, hand, 0.1125, 1)
+            limb(elbow, hand, 0.02, 0.015, Ink.skin.mix(with: .black, by: shade))
+            limb(pose.neck, elbow, 0.029, 0.02, Ink.skin.mix(with: .black, by: shade))
+            limb(pose.neck, part(pose.neck, elbow, 0.5), 0.032, 0.028, color.mix(with: .black, by: shade + 0.14))
+            if exercise.weight > 0 { dumbbell(hand, shade) }
+        }
+        func dumbbell(_ hand: CGPoint, _ shade: Double) {
+            let c = at(hand)
+            for (r, tone) in [(0.036, 0.72), (0.026, 0.55), (0.009, 0.1)] {
+                g.fill(Path(ellipseIn: CGRect(x: c.x - r * s, y: c.y - r * s, width: 2 * r * s, height: 2 * r * s)), with: .color(Color.white.mix(with: .black, by: min(0.9, tone + shade * 0.4))))
+            }
         }
 
-        var floor = Path()
-        floor.move(to: at(CGPoint(x: 0.06, y: 0.955)))
-        floor.addLine(to: at(CGPoint(x: 0.94, y: 0.955)))
-        g.stroke(floor, with: .color(color.opacity(0.35)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        // Soft shadow on the floor under the body
+        let left = min(pose.foot.x, pose.hand.y > 0.8 ? pose.hand.x : pose.hip.x, pose.hip.x) - 0.05
+        let right = max(pose.foot.x, pose.hand.y > 0.8 ? pose.hand.x : pose.hip.x, pose.neck.x) + 0.07
+        let a = at(CGPoint(x: left, y: 0.945)), b = at(CGPoint(x: right, y: 0.97))
+        g.drawLayer { layer in
+            layer.addFilter(.blur(radius: 5))
+            layer.fill(Path(ellipseIn: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)), with: .color(.black.opacity(0.5)))
+        }
 
-        let far = color.opacity(0.42)
-        let foot2 = pose.foot2 ?? pose.foot, hand2 = pose.hand2 ?? pose.hand
-        line([pose.neck, joint(pose.neck, hand2, 0.1125, 1), hand2], 0.036, far)
-        line([pose.hip, joint(pose.hip, foot2, 0.17, -1), foot2], 0.046, far)
-        line([pose.hip, joint(pose.hip, pose.foot, 0.17, -1), pose.foot], 0.05, color)
-        line([pose.neck, pose.hip], 0.066, color)
-        // Head sits in line with the back
+        arm(pose.hand2 ?? pose.hand, 0.3)
+        leg(pose.foot2 ?? pose.foot, 0.3)
+        leg(pose.foot, 0)
+        // Head and neck follow the back
         let dx = pose.neck.x - pose.hip.x, dy = pose.neck.y - pose.hip.y
         let d = max(0.001, (dx * dx + dy * dy).squareRoot())
-        let head = at(CGPoint(x: pose.neck.x + dx / d * 0.095, y: pose.neck.y + dy / d * 0.095)), r = s * 0.052
-        g.fill(Path(ellipseIn: CGRect(x: head.x - r, y: head.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
-        // A dark edge keeps the near arm readable in front of the body
-        let arm = [pose.neck, joint(pose.neck, pose.hand, 0.1125, 1), pose.hand]
-        line(arm, 0.056, .black.opacity(0.45))
-        line(arm, 0.038, color)
-        if exercise.weight > 0 { dumbbell(pose.hand) }
+        let up = CGPoint(x: dx / d, y: dy / d)
+        let head = CGPoint(x: pose.neck.x + up.x * 0.1, y: pose.neck.y + up.y * 0.1)
+        limb(pose.neck, head, 0.021, 0.021, Ink.skin.mix(with: .black, by: 0.12))
+        limb(CGPoint(x: head.x - up.x * 0.008, y: head.y - up.y * 0.008), CGPoint(x: head.x + up.x * 0.014, y: head.y + up.y * 0.014), 0.041, 0.046, Ink.skin)
+        // Hair sits on the back of the head
+        let back = CGPoint(x: up.y, y: -up.x)
+        limb(CGPoint(x: head.x + up.x * 0.03 + back.x * 0.012, y: head.y + up.y * 0.03 + back.y * 0.012),
+             CGPoint(x: head.x + back.x * 0.026, y: head.y + back.y * 0.026), 0.036, 0.026, Ink.dark)
+        limb(pose.neck, pose.hip, 0.05, 0.043, color)
+        arm(pose.hand, 0)
     }
 }
 
@@ -170,9 +204,12 @@ enum Trainer {
 
     static func session(_ d: SavedData, day: Int) -> Session {
         let weekday = Day.weekday(day)
+        if UserDefaults.standard.bool(forKey: "demo"), let one = UserDefaults.standard.string(forKey: "exercise") {
+            return Session(title: "Workout", steps: [step(one, sets: 3, d)])
+        }
         if d.restDays.contains(weekday) {
             let ids = d.energy < 40 ? ["reach"] : ["reach", "toes", "march"]
-            return Session(title: "Rest day stretch", steps: ids.map { step($0, sets: 1, d) })
+            return Session(title: "Rest day stretch", steps: ids.map { step($0, sets: d.energy < 40 ? 2 : 3, d) })
         }
         if d.energy < 28 {
             return Session(title: "Tiny workout", steps: [step("curl", sets: 1, d)])

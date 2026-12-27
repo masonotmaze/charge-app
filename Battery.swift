@@ -151,6 +151,9 @@ struct RollingNumber: View {
                     context.draw(digit(1), at: CGPoint(x: spare + cell * 0.5, y: y))
                 }
             }
+            // A fresh drawing once it settles. The last frame can get lost while the page scrolls, which left a blurred number behind.
+            .id(motion.speed == 0)
+            .transition(.identity)
             .frame(width: cell * 3 + spare * 2, height: height + spare * 2)
             .blur(radius: min(4, speed * 0.03))
             .padding(-spare)

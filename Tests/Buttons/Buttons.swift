@@ -225,6 +225,15 @@ final class Buttons: XCTestCase {
         button("Dentist").tap(); sees(app.buttons["Close"], "Dentist's day"); sleep(1); shot("dentist")
     }
 
+    func testHealth() {
+        start()
+        tab("Health")
+        let row = button("Heart rate"); reach(row); sees(row, "heart rate"); row.tap()
+        sees(app.buttons["Week"].firstMatch, "trend"); sleep(1); shot("trend")
+        app.segmentedControls.buttons["Week"].tap(); sleep(1); shot("trend-week")
+        app.buttons["Close"].tap(); gone(app.segmentedControls.firstMatch, "trend")
+    }
+
     func testBetter() {
         start()
         tab("Better")

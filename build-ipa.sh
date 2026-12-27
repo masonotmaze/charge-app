@@ -14,7 +14,7 @@ xcrun -sdk $SDK swiftc -parse-as-library -O -whole-module-optimization -swift-ve
   grep -E '\.swift:[0-9]+:[0-9]+: error' build/swift.log | sort -u | head -10 | sed -E 's/^(.*\.swift):([0-9]+):([0-9]+): error: (.*)$/::error file=\1,line=\2,col=\3::\4/'
   exit 1
 }
-cp Info.plist "$APP/Info.plist"; cp denali.jpg kobuk.jpg Fredoka_*.ttf Fredoka-LICENSE.txt "$APP/"
+cp Info.plist "$APP/Info.plist"; cp denali.jpg kobuk.jpg Outfit_*.ttf Outfit-LICENSE.txt "$APP/"
 mkdir -p build/Assets.xcassets/AppIcon.appiconset
 echo '{"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/Contents.json
 echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/AppIcon.appiconset/Contents.json

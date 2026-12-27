@@ -38,7 +38,7 @@ enum Card {
 extension Font {
     /// Numbers and titles
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .custom(weight == .medium ? "Fredoka-Medium" : "Fredoka-SemiBold", fixedSize: size)
+        .custom(weight == .medium ? "Outfit-Medium" : "Outfit-SemiBold", fixedSize: size)
     }
 }
 

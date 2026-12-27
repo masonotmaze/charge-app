@@ -33,23 +33,22 @@ enum Feel {
 
 // MARK: - Motion
 
-/// `line` is where the finger is. `shown` is what the fill and the number show.
-/// The liquid stays right under a finger that drags, and glides over to one that taps far away.
+/// `line` is where the finger is. `fill` is the bar: right under a finger that drags, a short glide to one that taps far away.
+/// `shown` is the number, which counts up or down behind it and settles softly.
 @MainActor
 final class EnergyMotion: ObservableObject {
     private(set) var line: Double
+    private(set) var fill: Double
     @Published private(set) var shown: Double
-    /// How far the liquid's edge bends. It sways once after a quick move.
-    private(set) var slosh = 0.0
-    private var sloshSpeed = 0.0
-    /// Every percent the number passes while you move it
+    /// Percent per second. The number blurs with it.
+    private(set) var speed = 0.0
+    /// Every percent the bar passes while you move it
     var stepped: (Int) -> Void = { _ in }
     /// The new energy, at most ten times a second, so the plan below doesn't slow the drag down
     var changed: (Int) -> Void = { _ in }
     var calm = false
-    private var speed = 0.0
-    /// 0 glides softly, 1 holds on to the finger. It only ever changes gradually.
-    private var grip = 0.0
+    /// The bar has reached the finger and stays there
+    private var caught = false
     private var held = false
     private var byHand = false
     private var lastStep: Int
@@ -59,7 +58,7 @@ final class EnergyMotion: ObservableObject {
     private var before = 0.0
 
     init(_ value: Int) {
-        line = Double(value); shown = Double(value); lastStep = value; lastSent = value
+        line = Double(value); fill = line; shown = line; lastStep = value; lastSent = value
     }
 
     /// Moved by the person
@@ -74,7 +73,7 @@ final class EnergyMotion: ObservableObject {
         line = Double(value); lastSent = value
         start()
     }
-    func hold(_ on: Bool) { held = on }
+    func hold(_ on: Bool) { held = on; if !on { caught = false } }
 
     private func start() {
         guard link == nil else { return }
@@ -84,42 +83,37 @@ final class EnergyMotion: ObservableObject {
         l.add(to: .main, forMode: .common)
         link = l
     }
-    private func stop() { link?.invalidate(); link = nil; speed = 0; slosh = 0; sloshSpeed = 0; grip = 0 }
+    private func stop() { link?.invalidate(); link = nil; speed = 0 }
 
     private func frame() {
         let now = CACurrentMediaTime()
         let dt = min(1.0 / 30, max(0.001, now - before))
         before = now
 
+        if abs(line - fill) < 1.5, held { caught = true }
+        fill = calm || caught || abs(line - fill) < 0.05 ? line : fill + (line - fill) * (1 - exp(-dt * 16))
+
+        // The number always rests on a whole percent, also while a finger holds the bar between two
+        let goal = line.rounded()
         if calm {
-            shown = line; speed = 0; slosh = 0; sloshSpeed = 0
+            speed = 0; shown = goal
         } else {
-            if held { grip = min(1, grip + dt * 3.5) }
-            let stiff = 190 + 1500 * grip * grip
-            let damp = 2 * stiff.squareRoot()
-            var next = shown
-            // Small steps keep the springs steady
-            let h = dt / 4
-            for _ in 0..<4 {
-                speed += ((line - next) * stiff - speed * damp) * h
-                next += speed * h
-                let pull = min(13, max(-13, speed * 0.07))
-                sloshSpeed += ((pull - slosh) * 170 - sloshSpeed * 14) * h
-                slosh += sloshSpeed * h
-            }
-            shown = min(100, max(15, next))
+            // About a second to settle, without overshooting
+            let pace = 4.5
+            speed += ((goal - shown) * pace * pace - speed * 2 * pace) * dt
+            var next = min(100, max(15, shown + speed * dt))
+            if abs(goal - next) < 0.02, abs(speed) < 0.4 { next = goal; speed = 0 }
+            shown = next
         }
-        let whole = Int(shown.rounded())
+
+        let whole = Int(fill.rounded())
         if whole != lastStep {
             lastStep = whole
             if byHand { stepped(whole) }
         }
-        let target = Int(line.rounded())
+        let target = Int(goal)
         if byHand, target != lastSent, now - sentAt > 0.1 { lastSent = target; sentAt = now; changed(target) }
-        if abs(line - shown) < 0.02, abs(speed) < 0.5, abs(slosh) < 0.1, abs(sloshSpeed) < 1, !held, !byHand || target == lastSent {
-            shown = line
-            stop()
-        }
+        if fill == line, shown == goal, !held, !byHand || target == lastSent { stop() }
     }
 }
 
@@ -129,146 +123,69 @@ private final class Ticker: NSObject {
     @MainActor @objc func fire() { run() }
 }
 
-// MARK: - Rolling number
+// MARK: - Counting number
 
-/// The wheel from My TV's lyrics: digits come up from below, face you, then roll over the top,
-/// where the wheel narrows to a neck and they slip away like a genie into its lamp.
+/// Counts to the new percent. Digits smear along their way while it runs, and come into focus as it settles.
 struct RollingNumber: View {
     @ObservedObject var motion: EnergyMotion
     var size: CGFloat
+
     var body: some View {
-        let value = motion.shown
-        let ones = value.truncatingRemainder(dividingBy: 10)
-        let tens = (value / 10).rounded(.down) + max(0, ones - 9)
-        let hundreds = Self.settle(max(0, value - 99))
-        HStack(alignment: .bottom, spacing: size * 0.03) {
-            if hundreds > 0 {
-                Genie(digit: 1, away: 1 - hundreds).frame(width: size * 0.4 * hundreds)
+        let value = motion.shown, speed = abs(motion.speed)
+        let cell = size * 0.6, height = size * 0.74
+        // The third digit opens up its place between 99 and 100
+        let third = min(1, max(0, value - 99))
+        // Room for the blur, so nothing gets cut off
+        let spare = size * 0.5
+        HStack(alignment: .bottom, spacing: 6) {
+            Canvas { context, box in
+                // Overlapping copies add up to one digit instead of covering each other
+                context.blendMode = .plusLighter
+                let y = box.height / 2
+                draw(&context, place: 1, value: value, speed: speed, at: CGPoint(x: spare + cell * (third + 0.5), y: y))
+                draw(&context, place: 0, value: value, speed: speed, at: CGPoint(x: spare + cell * (third + 1.5), y: y))
+                if third > 0 {
+                    context.opacity = third
+                    context.draw(digit(1), at: CGPoint(x: spare + cell * 0.5, y: y))
+                }
             }
-            wheel(tens)
-            wheel(ones)
+            .frame(width: cell * 3 + spare * 2, height: height + spare * 2)
+            .blur(radius: min(5, speed * 0.09))
+            .padding(-spare)
+            .frame(width: cell * (2 + third), height: height, alignment: .leading)
             Text("%").font(.display(44, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
         }
-        .frame(height: size * Glyphs.height)
-        // Room for the wheel to turn in, above and below
-        .padding(.vertical, size * 0.14)
         .foregroundStyle(energyColor(value))
-        .shadow(color: .black.opacity(0.3), radius: 6, y: 1)
         .accessibilityElement()
-        .accessibilityLabel("\(Int(value.rounded())) percent")
+        .accessibilityLabel("\(Int(motion.line.rounded())) percent energy")
     }
-    private func wheel(_ place: Double) -> some View {
-        let low = place.rounded(.down), part = Self.settle(place - low)
-        let a = (Int(low) % 10 + 10) % 10
-        return ZStack {
-            Genie(digit: a, away: -part)
-            if part > 0 { Genie(digit: (a + 1) % 10, away: 1 - part) }
-        }
-        .frame(width: size * 0.6)
-    }
-    /// Rests on whole numbers and turns between them, so a slow drag never leaves two half digits
-    static func settle(_ part: Double) -> Double {
-        let t = min(1, max(0, (part - 0.15) / 0.7))
-        return t * t * (3 - 2 * t)
-    }
-}
 
-/// One digit bent around the wheel. `away` is 0 facing you, -1 over the top, 1 still below.
-struct Genie: View {
-    var digit: Int
-    var away: Double
-    var body: some View {
-        Bent(digit: digit, away: away).fill(style: FillStyle(eoFill: false)).opacity(1 - pow(abs(away), 1.3))
-    }
-    private struct Bent: Shape {
-        var digit: Int
-        var away: Double
-        func path(in r: CGRect) -> Path {
-            var p = Path()
-            for line in Glyphs.digits[digit] {
-                p.addLines(line.map { q in
-                    let angle = min(1.5, max(-1.5, (q.y + away * 1.25) * 0.85))
-                    // Nothing narrows while the digit rests
-                    let far = pow(abs(angle) / 1.5, 1.5) * min(1, abs(away) * 3)
-                    let neck = angle < 0 ? 1 - 0.92 * far : 1 - 0.45 * far
-                    return CGPoint(x: r.midX + q.x * r.height * neck, y: r.midY + sin(angle) / 0.85 * r.height)
-                })
-                p.closeSubpath()
-            }
-            return p
-        }
-    }
-}
+    private func digit(_ n: Int) -> Text { Text(verbatim: "\(n)").font(.display(size)).foregroundStyle(energyColor(motion.shown)) }
 
-/// Outlines of 0 to 9 as short straight lines, so every point can bend on its own.
-/// Measured in digit heights from the middle of each digit, y pointing down.
-enum Glyphs {
-    /// How tall a digit is, for a font size of 1
-    static let height = 0.7
-    static let digits: [[[CGPoint]]] = {
-        let font = CTFontCreateWithName("Fredoka-SemiBold" as CFString, 100, nil)
-        return (0...9).map { n in
-            var char = UniChar(48 + n), glyph = CGGlyph()
-            CTFontGetGlyphsForCharacters(font, &char, &glyph, 1)
-            var advance = CGSize.zero
-            CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
-            guard let outline = CTFontCreatePathForGlyph(font, glyph, nil) else { return [] }
-            return flat(outline).map { $0.map { CGPoint(x: ($0.x - advance.width / 2) / 70, y: (35 - $0.y) / 70) } }
-        }
-    }()
-    private static func flat(_ path: CGPath) -> [[CGPoint]] {
-        var all: [[CGPoint]] = [], now = CGPoint.zero
-        func add(_ steps: Int, _ at: (Double) -> CGPoint) {
-            guard !all.isEmpty else { return }
-            for i in 1...steps { all[all.count - 1].append(at(Double(i) / Double(steps))) }
-            now = at(1)
-        }
-        path.applyWithBlock { e in
-            let p = e.pointee.points, a = now
-            switch e.pointee.type {
-            case .moveToPoint: now = p[0]; all.append([now])
-            case .addLineToPoint:
-                let b = p[0]
-                add(8) { t in CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
-            case .addQuadCurveToPoint:
-                let c = p[0], b = p[1]
-                add(8) { t in
-                    let u = 1 - t
-                    return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y)
-                }
-            case .addCurveToPoint:
-                let c = p[0], d = p[1], b = p[2]
-                add(12) { t in
-                    let u = 1 - t, k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t
-                    return CGPoint(x: k0 * a.x + k1 * c.x + k2 * d.x + k3 * b.x, y: k0 * a.y + k1 * c.y + k2 * d.y + k3 * b.y)
-                }
-            default: break
+    /// One digit, on its way to the next one. `place` 0 is the ones, 1 the tens.
+    private func draw(_ context: inout GraphicsContext, place: Int, value: Double, speed: Double, at spot: CGPoint) {
+        let whole = Int(value), ones = Double(whole % 10) + value - Double(whole)
+        let now = place == 0 ? whole % 10 : whole / 10 % 10
+        // The tens only move while the ones go from 9 to 0
+        let part = place == 0 ? value - Double(whole) : max(0, ones - 9)
+        let turn = part * part * (3 - 2 * part)
+        let smear = min(size * 0.3, speed * (place == 0 ? 0.9 : 0.22))
+        let copies = smear < 0.5 ? 1 : 11
+        let old = context.resolve(digit(now)), new = context.resolve(digit((now + 1) % 10))
+        let drift = size * 0.16
+        for i in 0..<copies {
+            let along = copies == 1 ? 0 : (Double(i) / Double(copies - 1) - 0.5) * smear
+            context.opacity = (1 - turn) / Double(copies)
+            context.draw(old, at: CGPoint(x: spot.x, y: spot.y + along - drift * turn))
+            if turn > 0 {
+                context.opacity = turn / Double(copies)
+                context.draw(new, at: CGPoint(x: spot.x, y: spot.y + along + drift * (1 - turn)))
             }
         }
-        return all
     }
 }
 
-// MARK: - The battery
-
-/// Liquid in a tube, with the same rolling wave on its front edge as My TV's volume
-struct Liquid: Shape {
-    var bend: CGFloat
-    func path(in r: CGRect) -> Path {
-        let left = min(19, r.width / 2), w = r.width, h = r.height
-        var p = Path()
-        p.move(to: CGPoint(x: left, y: 0))
-        p.addLine(to: CGPoint(x: w - bend - 8, y: 0))
-        p.addQuadCurve(to: CGPoint(x: w - bend, y: 8), control: CGPoint(x: w - bend, y: 0))
-        p.addCurve(to: CGPoint(x: w + bend, y: h - 8), control1: CGPoint(x: w + bend * 1.6, y: h * 0.3), control2: CGPoint(x: w - bend * 1.6, y: h * 0.66))
-        p.addQuadCurve(to: CGPoint(x: w + bend - 8, y: h), control: CGPoint(x: w + bend, y: h))
-        p.addLine(to: CGPoint(x: left, y: r.height))
-        p.addArc(center: CGPoint(x: left, y: r.height - left), radius: left, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.addLine(to: CGPoint(x: 0, y: left))
-        p.addArc(center: CGPoint(x: left, y: left), radius: left, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        return p
-    }
-}
+// MARK: - Battery
 
 struct BatteryControl: View {
     @ObservedObject var motion: EnergyMotion
@@ -279,26 +196,16 @@ struct BatteryControl: View {
     @GestureState private var held = false
 
     var body: some View {
-        let color = energyColor(motion.shown)
+        let color = energyColor(motion.fill)
         HStack(spacing: 5) {
             GeometryReader { geo in
                 let inset = 7.0
                 let full = geo.size.width - inset * 2
-                // The wave calms down near the end, so it never leaves the glass
-                let shape = Liquid(bend: motion.slosh * min(1, (100 - motion.shown) / 6 + 0.15))
-                shape.fill(color)
-                    // The front edge is what you hold: it carries the light, and brightens under the finger
-                    .overlay {
-                        shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0.35), .init(color: .white.opacity(0.5), location: 1)],
-                                                  startPoint: .leading, endPoint: .trailing))
-                            .animation(.smooth(duration: 0.3)) { $0.opacity(held ? 1 : 0.45) }
-                    }
-                    // Light catching the top of the glass
-                    .overlay(alignment: .top) {
-                        Capsule().fill(.white.opacity(0.38)).frame(height: 3).padding(.horizontal, 16).padding(.top, 7).blur(radius: 0.8)
-                    }
-                    .frame(width: max(34, full * motion.shown / 100))
-                    .shadow(color: color.opacity(0.45), radius: 12)
+                // A straight front edge, which rounds off to fit the glass only when it's full
+                let front = 5 + 14 * max(0, motion.fill - 94) / 6
+                UnevenRoundedRectangle(topLeadingRadius: 19, bottomLeadingRadius: 19, bottomTrailingRadius: front, topTrailingRadius: front)
+                    .fill(color)
+                    .frame(width: max(34, full * motion.fill / 100))
                     .padding(inset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -315,7 +222,7 @@ struct BatteryControl: View {
             }
             .frame(height: 108)
             .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
-            Capsule().fill(motion.shown > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
+            Capsule().fill(motion.fill > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
         }
         .onChange(of: held) { _, on in
             motion.hold(on)

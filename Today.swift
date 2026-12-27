@@ -12,30 +12,31 @@ struct TodayView: View {
         case block(Block), todo(Todo), school, event(Event)
         var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString; case .school: return "school"; case .event(let e): return e.id.uuidString } }
     }
-    struct Slot: Identifiable { var id: String; var start: Int; var room = 0; var entries: [Entry] = [] }
+    struct Slot: Identifiable { var id: String; var start: Int; var end = 0; var entries: [Entry] = [] }
+    /// Sorts after everything with a time
+    private static let whenever = 24 * 60
 
-    /// Reading before school, moving after school, homework in the evening. To-dos fill what's left. School and events sit in between.
+    /// The plan, with school, events and timed tasks in between
     private var slots: [Slot] {
-        var morning = Slot(id: "Morning", start: 7 * 60 + 30, room: 30)
-        var after = Slot(id: "After school", start: 16 * 60, room: 60)
-        var evening = Slot(id: "Evening", start: 20 * 60, room: 120)
-        for b in store.blocks {
-            switch b.kind {
-            case .read: morning.entries.append(.block(b)); morning.room -= b.minutes
-            case .workout, .outside: after.entries.append(.block(b)); after.room -= b.minutes
-            case .study: evening.entries.append(.block(b)); evening.room -= b.minutes
+        var all: [Slot] = []
+        for p in store.plan {
+            let entry: Entry
+            switch p.part { case .block(let b): entry = .block(b); case .todo(let t): entry = .todo(t) }
+            let start = p.start ?? Self.whenever
+            // Parts right after each other share one time
+            if let i = all.firstIndex(where: { p.moved ? $0.id.hasPrefix("moved") && ($0.start == start || $0.end == start) : $0.id == "home\(p.home)" }) {
+                all[i].entries.append(entry); all[i].end = p.end
+            } else {
+                all.append(Slot(id: (p.moved ? "moved" : "home") + "\(p.moved ? start : p.home)", start: start, end: p.end, entries: [entry]))
             }
         }
-        for t in store.extras where t.start == nil {
-            if t.minutes <= morning.room { morning.entries.append(.todo(t)); morning.room -= t.minutes }
-            else if t.minutes <= after.room { after.entries.append(.todo(t)); after.room -= t.minutes }
-            else { evening.entries.append(.todo(t)); evening.room -= t.minutes }
-        }
-        var all = [morning, after, evening]
         if School.on(store.today) == .school { all.append(Slot(id: "School", start: store.schoolStarts(store.today), entries: [.school])) }
         for e in store.events(on: store.today) { all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, entries: [.event(e)])) }
         for t in store.extras { if let at = t.start { all.append(Slot(id: t.id.uuidString, start: at, entries: [.todo(t)])) } }
         return all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
+    }
+    private func time(_ start: Int, spoken: Bool = false) -> String {
+        start < 0 ? "All day" : start >= Self.whenever ? "Any time" : spoken ? Day.clock(start) : Day.dial(start)
     }
 
     private var total: Int {
@@ -84,9 +85,9 @@ struct TodayView: View {
                     if !slot.entries.isEmpty {
                         Hairline()
                         HStack(alignment: .top, spacing: 14) {
-                            Text(slot.start < 0 ? "All day" : Day.dial(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                            Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
                                 .frame(width: 52, alignment: .leading)
-                                .accessibilityLabel(slot.start < 0 ? "All day" : Day.clock(slot.start))
+                                .accessibilityLabel(time(slot.start, spoken: true))
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(slot.entries) { entry in
                                     row(entry, color)

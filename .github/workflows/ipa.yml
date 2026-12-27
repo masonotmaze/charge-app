@@ -6,6 +6,7 @@ on:
       try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
 permissions:
   contents: read
+  checks: write # for the small copies of the screenshots
 jobs:
   ipa:
     runs-on: macos-26
@@ -33,10 +34,12 @@ jobs:
           shot today-59 -energy 59
           shot today-15 -energy 15
           shot week -tab 1 -energy 45
-          shot day -tab 1 -open month
+          shot day -tab 1 -open day
+          shot calendar -tab 1 -open month
           shot better -tab 2
           shot progress -tab 3
-          shot xp -tab 4
+          shot health -tab 4
+          shot xp -tab 5
           for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
           shot new-event -tab 1 -open event
@@ -50,6 +53,9 @@ jobs:
           xcrun simctl privacy "$ID" grant calendar $APP
           shot no-health -open settings -connect YES
           said "Without HealthKit"
+          # The number and the battery while they move
+          xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES -energy 96 -open drag; sleep 2.5
+          for n in 1 2 3 4 5 6 7; do xcrun simctl io "$ID" screenshot build/shots/moving-$n.png; done
           xcrun simctl ui "$ID" content_size accessibility-large
           shot big-text -energy 59
           xcrun simctl ui "$ID" content_size large
@@ -63,3 +69,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.try && !cancelled()
         with: { name: screenshots, path: build/shots, retention-days: 7 }
+      - name: Small copies of the screenshots on the run's Screens check
+        if: inputs.try && !cancelled()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          CHECK=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=Screens -f head_sha="$GITHUB_SHA" -f status=completed -f conclusion=neutral -f 'output[title]=Screenshots' -f 'output[summary]=Small copies, as base64' --jq .id)
+          for f in build/shots/*.png; do
+            n=$(basename "$f" .png); case $n in move-*|warmup) continue;; esac
+            sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out build/small.jpg > /dev/null
+            jq -n --arg n "$n" --rawfile b <(base64 -i build/small.jpg | tr -d '\n') '{output:{title:"Screenshots",summary:"Small copies, as base64",annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > build/note.json
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input build/note.json --jq .output.annotations_count || echo "$n was too big"
+          done

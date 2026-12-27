@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - One day, zoomed in from Week, with the month below it
+// MARK: - One day, zoomed in from Week
 
 /// The day's name over its number. Week shows it smaller, and it grows as it flies to the top.
 struct DateBlock: View {
@@ -31,24 +31,6 @@ struct DayPage: View {
     var ready: () -> Void
     var close: () -> Void
     @State private var home: CGRect?
-    @State private var month = Date()
-    @State private var forward = true
-    @Namespace private var space
-    private let cal = Calendar.current
-
-    /// Full weeks around the month. Days outside it are nil.
-    private var weeks: [[Int?]] {
-        guard let span = cal.dateInterval(of: .month, for: month), let count = cal.range(of: .day, in: .month, for: month)?.count else { return [] }
-        let first = Day.index(span.start)
-        let lead = (Day.weekday(first) - cal.firstWeekday + 7) % 7
-        var cells: [Int?] = Array(repeating: nil, count: lead) + (0..<count).map { first + $0 }
-        while cells.count % 7 != 0 { cells.append(nil) }
-        return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<$0 + 7]) }
-    }
-    private var letters: [String] {
-        let s = cal.veryShortWeekdaySymbols
-        return (0..<7).map { s[($0 + cal.firstWeekday - 1) % 7] }
-    }
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
@@ -76,16 +58,6 @@ struct DayPage: View {
                 VStack(spacing: 20) {
                     anyTime
                     HoursView(day: picked, color: color, editTask: editTask, editEvent: editEvent)
-                    HStack {
-                        Text(month.formatted(.dateTime.month(.wide).year())).font(.display(28))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .id(month).transition(.blurReplace)
-                        Spacer()
-                        arrow("chevron.left", "Previous month", -1)
-                        arrow("chevron.right", "Next month", 1)
-                    }
-                    grid(color)
-                    comingUp(color)
                 }
                 .scaleEffect(0.86 + 0.14 * zoom, anchor: .top)
                 .offset(y: flight.height * 0.5 * shift)
@@ -93,12 +65,82 @@ struct DayPage: View {
             }
             .padding(.horizontal, Card.side).padding(.top, 8).padding(.bottom, 84)
         }
-        .onAppear { month = Day.date(picked) }
     }
     /// How far the date is from its place in the week
     private var flight: CGSize {
         guard let home, let from else { return .zero }
         return CGSize(width: from.midX - home.midX, height: from.midY - home.midY)
+    }
+
+    /// School or the reason there's none, then everything without a set time
+    private var anyTime: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SchoolLine(day: picked)
+            if School.on(picked) == .school {
+                Toggle("Late start, \(Day.clock(School.lateStart))", isOn: Binding(get: { store.isLate(picked) }, set: { on in
+                    withAnimation(.smooth(duration: 0.35)) { store.setLate(picked, on) }
+                    Feel.pick(store.data)
+                }))
+            }
+            ForEach(store.events(on: picked).filter { $0.start == nil }) { e in
+                Hairline()
+                EventRow(event: e, color: energyColor(Double(store.data.energy))) { editEvent(e) }
+            }
+            ForEach(store.todos(on: picked).filter { $0.start == nil }) { t in
+                Hairline()
+                TodoRow(todo: t) { editTask(t) }
+            }
+        }
+        .panel()
+    }
+}
+
+// MARK: - The calendar behind the dot in Week
+
+struct MonthPage: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    /// Called with the day you tap, just before the calendar closes
+    var pick: (Int) -> Void
+    @State private var month = Date()
+    @State private var forward = true
+    private let cal = Calendar.current
+
+    /// Full weeks around the month. Days outside it are nil.
+    private var weeks: [[Int?]] {
+        guard let span = cal.dateInterval(of: .month, for: month), let count = cal.range(of: .day, in: .month, for: month)?.count else { return [] }
+        let first = Day.index(span.start)
+        let lead = (Day.weekday(first) - cal.firstWeekday + 7) % 7
+        var cells: [Int?] = Array(repeating: nil, count: lead) + (0..<count).map { first + $0 }
+        while cells.count % 7 != 0 { cells.append(nil) }
+        return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<$0 + 7]) }
+    }
+    private var letters: [String] {
+        let s = cal.veryShortWeekdaySymbols
+        return (0..<7).map { s[($0 + cal.firstWeekday - 1) % 7] }
+    }
+
+    var body: some View {
+        let color = energyColor(Double(store.data.energy))
+        Screen(title: nil) {
+            CloseButton { dismiss() }.padding(.top, 8)
+            HStack {
+                Text(month.formatted(.dateTime.month(.wide).year())).font(.display(34))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .id(month).transition(.blurReplace)
+                Spacer()
+                arrow("chevron.left", "Previous month", -1)
+                arrow("chevron.right", "Next month", 1)
+            }
+            grid(color)
+            comingUp(color)
+        }
+        .background { Backdrop() }
+    }
+    private func open(_ day: Int) {
+        Feel.pick(store.data)
+        pick(day)
+        dismiss()
     }
 
     private func arrow(_ icon: String, _ label: String, _ step: Int) -> some View {
@@ -113,7 +155,6 @@ struct DayPage: View {
         Feel.pick(store.data)
         withAnimation(.smooth(duration: 0.4)) {
             month = start
-            picked = cal.isDate(start, equalTo: Day.date(store.today), toGranularity: .month) ? store.today : Day.index(start)
         }
     }
 
@@ -143,14 +184,13 @@ struct DayPage: View {
     }
 
     private func cell(_ d: Int, _ color: Color) -> some View {
-        let events = store.events(on: d), school = School.on(d) == .school, on = d == picked
+        let events = store.events(on: d), school = School.on(d) == .school, on = d == store.today
         return Button {
-            Feel.pick(store.data)
-            withAnimation(.smooth(duration: 0.3)) { picked = d }
+            open(d)
         } label: {
             VStack(spacing: 4) {
-                Text(Day.date(d).formatted(.dateTime.day())).font(.display(18, d == store.today || on ? .semibold : .medium))
-                    .foregroundStyle(on ? Ink.dark : d == store.today ? color : .white)
+                Text(Day.date(d).formatted(.dateTime.day())).font(.display(18, on ? .semibold : .medium))
+                    .foregroundStyle(on ? Ink.dark : .white)
                 HStack(spacing: 3) {
                     if school { Capsule().fill((on ? Ink.dark : .white).opacity(0.45)).frame(width: 12, height: 3) }
                     ForEach(events.prefix(3)) { _ in Circle().fill(on ? Ink.dark : color).frame(width: 6, height: 6) }
@@ -158,34 +198,12 @@ struct DayPage: View {
                 .frame(height: 6)
             }
             .frame(maxWidth: .infinity).frame(height: 50)
-            .background { if on { RoundedRectangle(cornerRadius: 16).fill(color).padding(.horizontal, 2).matchedGeometryEffect(id: "day", in: space) } }
+            .background { if on { RoundedRectangle(cornerRadius: 16).fill(color).padding(.horizontal, 2) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
         .accessibilityLabel(Day.short(d) + (school ? ", school" : "") + (events.isEmpty ? "" : ", " + events.map(\.title).joined(separator: ", ")))
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    /// School or the reason there's none, then everything without a set time
-    private var anyTime: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SchoolLine(day: picked)
-            if School.on(picked) == .school {
-                Toggle("Late start, \(Day.clock(School.lateStart))", isOn: Binding(get: { store.isLate(picked) }, set: { on in
-                    withAnimation(.smooth(duration: 0.35)) { store.setLate(picked, on) }
-                    Feel.pick(store.data)
-                }))
-            }
-            ForEach(store.events(on: picked).filter { $0.start == nil }) { e in
-                Hairline()
-                EventRow(event: e, color: energyColor(Double(store.data.energy))) { editEvent(e) }
-            }
-            ForEach(store.todos(on: picked).filter { $0.start == nil }) { t in
-                Hairline()
-                TodoRow(todo: t) { editTask(t) }
-            }
-        }
-        .panel()
     }
 
     @ViewBuilder private func comingUp(_ color: Color) -> some View {
@@ -195,10 +213,7 @@ struct DayPage: View {
                 Heading(text: "Coming up")
                 ForEach(next) { e in
                     Hairline()
-                    Button {
-                        forward = Day.date(e.day) > month
-                        withAnimation(.smooth(duration: 0.4)) { month = cal.dateInterval(of: .month, for: Day.date(e.day))?.start ?? month; picked = e.day }
-                    } label: {
+                    Button { open(e.day) } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(e.title).multilineTextAlignment(.leading)
                             Spacer(minLength: 10)
@@ -361,11 +376,8 @@ struct HoursView: View {
             list.append(Item(id: "pm", title: "Afternoon classes", start: lunch.end, end: School.ends, look: .school))
         }
         if day == store.today {
-            // The same times as in Today: read before school, move after it, study in the evening
-            var after = 16 * 60
-            for b in store.blocks {
-                var at = b.kind == .read ? 7 * 60 + 30 : 20 * 60
-                if b.kind == .workout || b.kind == .outside { at = after; after += max(26, b.minutes) }
+            for p in store.plan {
+                guard case .block(let b) = p.part, let at = p.start else { continue }
                 list.append(Item(id: b.id, title: b.title, start: at, end: at + b.minutes, look: .plan, done: store.isDone(b)))
             }
         }

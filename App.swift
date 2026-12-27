@@ -44,7 +44,7 @@ struct Root: View {
         ZStack {
             Backdrop()
             // A tab is made on its first visit and then kept, so it stays where you left it
-            ForEach(TabBar.items.indices, id: \.self) { i in
+            ForEach(GlassTabs.items.indices, id: \.self) { i in
                 if i == tab || opened.contains(i) {
                     screen(i)
                         .opacity(i == tab ? 1 : 0)
@@ -55,7 +55,13 @@ struct Root: View {
         }
         .animation(.smooth(duration: 0.25), value: tab)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !typing { TabBar(tab: $tab).transition(.opacity) }
+            if !typing {
+                // The bar itself reaches down to the edge of the screen, like every tab bar
+                GlassTabs(tab: $tab, color: UIColor(energyColor(Double(store.data.energy)))) { Feel.pick(store.data) }
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .frame(height: 49)
+                    .transition(.opacity)
+            }
         }
         .onChange(of: tab, initial: true) { _, now in
             opened.insert(now)
@@ -75,49 +81,46 @@ struct Root: View {
         case 1: WeekView()
         case 2: BetterView()
         case 3: ProgressTab(active: tab == 3)
-        default: XPTab(active: tab == 4)
+        case 4: HealthTab(active: tab == 4)
+        default: XPTab(active: tab == 5)
         }
     }
 }
 
-/// The row of tabs at the bottom
-struct TabBar: View {
-    @EnvironmentObject private var store: Store
+/// The iPhone's own tab bar: Liquid Glass you can slide a finger along.
+/// SwiftUI's TabView hides everything after the fourth of six tabs behind More, the bar on its own shows them all.
+struct GlassTabs: UIViewRepresentable {
     @Binding var tab: Int
-    @Namespace private var space
-    static let items = [("Today", "battery.75percent"), ("Week", "calendar"),
-                        ("Better", "mountain.2"), ("Progress", "chart.bar"), ("XP", "trophy")]
+    var color: UIColor
+    var picked: () -> Void
+    static let items = [("Today", "battery.75percent"), ("Week", "calendar"), ("Better", "mountain.2"),
+                        ("Progress", "chart.bar"), ("Health", "heart"), ("XP", "trophy")]
 
-    var body: some View {
-        let color = energyColor(Double(store.data.energy))
-        HStack(spacing: 0) {
-            ForEach(Self.items.indices, id: \.self) { i in
-                let (name, icon) = Self.items[i]
-                Button {
-                    guard tab != i else { return }
-                    Feel.pick(store.data)
-                    tab = i
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: icon).symbolVariant(tab == i ? .fill : .none).font(.system(size: 18, weight: .medium)).frame(height: 22)
-                        Text(name).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(tab == i ? color : .white)
-                    .frame(maxWidth: .infinity).frame(height: 52)
-                    .background { if tab == i { Capsule().fill(.white.opacity(0.14)).matchedGeometryEffect(id: "picked", in: space) } }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(Press())
-                .accessibilityLabel(name)
-                .accessibilityAddTraits(tab == i ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
-            }
+    func makeUIView(context: Context) -> UITabBar {
+        let bar = UITabBar()
+        bar.items = Self.items.enumerated().map { i, item in
+            UITabBarItem(title: item.0, image: UIImage(systemName: item.1), tag: i)
         }
-        .padding(4)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .animation(.smooth(duration: 0.3), value: tab)
+        bar.selectedItem = bar.items?[tab]
+        bar.delegate = context.coordinator
+        return bar
+    }
+    func updateUIView(_ bar: UITabBar, context: Context) {
+        context.coordinator.now = self
+        bar.tintColor = color
+        if bar.selectedItem?.tag != tab { bar.selectedItem = bar.items?[tab] }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var now: GlassTabs
+        init(_ now: GlassTabs) { self.now = now }
+        func tabBar(_ bar: UITabBar, didSelect item: UITabBarItem) {
+            guard item.tag != now.tab else { return }
+            now.picked()
+            now.tab = item.tag
+        }
     }
 }
 
@@ -349,3 +352,6 @@ struct SettingsView: View {
         }
     }
 }
+
+// Stands in until the real one is merged
+struct HealthTab: View { var active: Bool; var body: some View { Screen(title: "Health") { HealthPanel() } } }

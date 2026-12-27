@@ -98,11 +98,27 @@ struct WeekView: View {
     private final class Places { var at: [Int: CGRect] = [:] }
     @State private var places = Places()
     @State private var from: CGRect?
+    @State private var month = false
+    /// The day picked in the calendar, opened once that is gone
+    @State private var chosen: Int?
+    @Namespace private var space
 
     var body: some View {
         ZStack {
             Screen(title: nil) {
-                Text("Week").font(.display(38)).frame(maxWidth: .infinity).padding(.top, 8)
+                Text("Week").font(.display(38))
+                    .overlay(alignment: .trailing) {
+                        // The dot opens the calendar, which grows out of it
+                        Button { Feel.pick(store.data); month = true } label: {
+                            Circle().fill(energyColor(Double(store.data.energy))).frame(width: 14, height: 14)
+                                .matchedTransitionSource(id: "month", in: space)
+                                .frame(width: 44, height: 44).contentShape(Circle())
+                        }
+                        .buttonStyle(Press())
+                        .accessibilityLabel("Calendar")
+                        .offset(x: 42, y: 2)
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 8)
                 VStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { i in
                         if i > 0 { Hairline() }
@@ -137,8 +153,18 @@ struct WeekView: View {
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
         .sheet(item: $event) { EventEditor(event: $0) }
-        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { show(store.today + 2) }
-            if store.demo, UserDefaults.standard.string(forKey: "open") == "event" { event = Event(day: store.today, start: 17 * 60, end: 18 * 60) } }
+        .fullScreenCover(isPresented: $month, onDismiss: { if let day = chosen { chosen = nil; show(day) } }) {
+            MonthPage { chosen = $0 }.navigationTransition(.zoom(sourceID: "month", in: space))
+        }
+        .task {
+            guard store.demo else { return }
+            switch UserDefaults.standard.string(forKey: "open") {
+            case "day": show(store.today)
+            case "month": month = true
+            case "event": event = Event(day: store.today, start: 17 * 60, end: 18 * 60)
+            default: break
+            }
+        }
     }
 
     /// Open tasks after the seven days above
@@ -418,7 +444,6 @@ struct ProgressTab: View {
             }
             .panel()
             keptUp
-            HealthPanel()
 
             VStack(alignment: .leading, spacing: 12) {
                 let picked = touched.map(Day.index)

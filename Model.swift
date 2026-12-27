@@ -372,6 +372,70 @@ final class Store: ObservableObject {
     }
     func isDone(_ b: Block) -> Bool { data.finished[today]?.contains(b.id) ?? false }
 
+    // MARK: Times
+
+    /// A part of today's plan and when it happens. No start means it fits nowhere, so it's for whenever there's time.
+    struct Planned {
+        enum Part { case block(Block), todo(Todo) }
+        var part: Part
+        var home: Int
+        var start: Int?
+        var moved: Bool
+        var end = 0
+    }
+    /// Nothing an event pushes away ends later than this
+    static let evening = 22 * 60
+
+    /// Reading before school, moving after school, homework in the evening, and to-dos in what's left.
+    /// A part that an event overlaps moves to an hour after that event. If it would then end after ten in the evening,
+    /// it goes in the latest gap before the event instead. School, events and tasks with a set time never move.
+    var plan: [Planned] {
+        var homes: [(home: Int, room: Int, parts: [Planned.Part])] = [(7 * 60 + 30, 30, []), (16 * 60, 60, []), (20 * 60, 120, [])]
+        for b in blocks {
+            let i = b.kind == .read ? 0 : b.kind == .study ? 2 : 1
+            homes[i].parts.append(.block(b)); homes[i].room -= b.minutes
+        }
+        for t in extras where t.start == nil {
+            let i = homes.firstIndex { t.minutes <= $0.room } ?? 2
+            homes[i].parts.append(.todo(t)); homes[i].room -= t.minutes
+        }
+
+        let school = School.on(today) == .school
+        let events = events(on: today).compactMap { e in e.start.map { $0..<max($0 + 1, e.end ?? $0 + 60) } }
+        var taken = extras.compactMap { t in t.start.map { $0..<$0 + max(1, t.minutes) } }
+        if school { taken.append(schoolStarts(today)..<School.ends) }
+
+        var list: [Planned] = []
+        for h in homes {
+            var next = h.home
+            for part in h.parts {
+                let long: Int
+                // Short parts still get room for their name in the day view
+                switch part { case .block(let b): long = max(26, b.minutes); case .todo(let t): long = max(1, t.minutes) }
+                var at = next, before: Int?
+                while true {
+                    let span = at..<at + long
+                    if let e = events.first(where: { $0.overlaps(span) }) {
+                        before = min(before ?? .max, e.lowerBound)
+                        at = e.upperBound + 60
+                    } else if let t = taken.first(where: { $0.overlaps(span) }) {
+                        at = t.upperBound
+                    } else { break }
+                }
+                var start: Int? = at
+                if let before, at + long > Self.evening {
+                    let first = school ? School.ends : 7 * 60 + 30
+                    start = stride(from: before - long, through: first, by: -5).first { s in !(events + taken).contains { $0.overlaps(s..<s + long) } }
+                }
+                let moved = start != next
+                if !moved { next += long }
+                if let start { taken.append(start..<start + long) }
+                list.append(Planned(part: part, home: h.home, start: start, moved: moved, end: (start ?? 0) + long))
+            }
+        }
+        return list
+    }
+
     func finish(_ kind: BlockKind, minutes: Int, xp: Int) {
         var d = data
         d.finished[today, default: []].insert(kind.rawValue)

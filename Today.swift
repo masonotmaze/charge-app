@@ -215,7 +215,7 @@ struct TimerView: View {
                 if ends == nil && total - left >= 30 { finishButtons }
             }
         }
-        .padding(24)
+        .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
         .onAppear { left = total }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -301,9 +301,10 @@ struct OutsideView: View {
                     dismiss()
                 }
             }
-            .padding(24)
+            .padding(.horizontal, Card.side).padding(.vertical, 22)
         }
         .scrollDismissesKeyboard(.interactively)
+        .keyboardSafe()
         .background { Backdrop() }
         .onAppear { minutes = block.minutes }
     }
@@ -340,7 +341,7 @@ struct WorkoutView: View {
             }
             if over { summary } else { training(color) }
         }
-        .padding(22)
+        .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
         .onAppear { load(); UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }

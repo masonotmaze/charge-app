@@ -26,6 +26,15 @@ enum Ink {
     static let shorts = Color(red: 0.25, green: 0.32, blue: 0.40)
 }
 
+/// The one card: every screen, sheet and list uses these
+enum Card {
+    static let radius = 26.0
+    /// From the card's edge to what's in it
+    static let inside = 18.0
+    /// From the screen's edge to the card
+    static let side = 22.0
+}
+
 extension Font {
     /// Numbers and titles
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {

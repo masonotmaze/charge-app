@@ -51,22 +51,26 @@ struct TodoEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("What is it?", text: $todo.title)
-                DatePicker("Date", selection: Binding(get: { Day.date(todo.day) }, set: { todo.day = Day.index($0) }), displayedComponents: .date)
-                Toggle("Set a time", isOn: Binding(get: { todo.start != nil }, set: { todo.start = $0 ? 17 * 60 : nil }))
-                if let start = todo.start {
-                    DatePicker("Time", selection: Binding(get: { Day.moment(todo.day, start) }, set: { todo.start = Day.minute($0) }), displayedComponents: .hourAndMinute)
+                Group {
+                    TextField("What is it?", text: $todo.title)
+                    DatePicker("Date", selection: Binding(get: { Day.date(todo.day) }, set: { todo.day = Day.index($0) }), displayedComponents: .date)
+                    Toggle("Set a time", isOn: Binding(get: { todo.start != nil }, set: { todo.start = $0 ? 17 * 60 : nil }))
+                    if let start = todo.start {
+                        DatePicker("Time", selection: Binding(get: { Day.moment(todo.day, start) }, set: { todo.start = Day.minute($0) }), displayedComponents: .hourAndMinute)
+                    }
+                    TextField("Notes", text: Binding(get: { todo.notes ?? "" }, set: { todo.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
+                    Toggle("Homework", isOn: $todo.homework)
+                    Stepper("\(todo.minutes) minutes", value: $todo.minutes, in: 5...180, step: 5)
+                    Toggle("Has a due date", isOn: Binding(get: { todo.due != nil }, set: { todo.due = $0 ? store.today + 1 : nil }))
+                    if todo.due != nil {
+                        DatePicker("Due", selection: Binding(get: { Day.date(todo.due ?? store.today) }, set: { todo.due = Day.index($0) }), displayedComponents: .date)
+                    }
+                    Section { Toggle("Important", isOn: $todo.important) } footer: { Text("Important things, and anything due tomorrow, stay on today even when your battery is low.") }
+                    if exists { Button("Delete", role: .destructive) { store.remove(todo); dismiss() } }
                 }
-                TextField("Notes", text: Binding(get: { todo.notes ?? "" }, set: { todo.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
-                Toggle("Homework", isOn: $todo.homework)
-                Stepper("\(todo.minutes) minutes", value: $todo.minutes, in: 5...180, step: 5)
-                Toggle("Has a due date", isOn: Binding(get: { todo.due != nil }, set: { todo.due = $0 ? store.today + 1 : nil }))
-                if todo.due != nil {
-                    DatePicker("Due", selection: Binding(get: { Day.date(todo.due ?? store.today) }, set: { todo.due = Day.index($0) }), displayedComponents: .date)
-                }
-                Section { Toggle("Important", isOn: $todo.important) } footer: { Text("Important things, and anything due tomorrow, stay on today even when your battery is low.") }
-                if exists { Button("Delete", role: .destructive) { store.remove(todo); dismiss() } }
+                .listRowBackground(Color.white.opacity(0.12))
             }
+            .cardForm()
             .navigationTitle(exists ? "Edit" : todo.start == nil ? "New to-do" : "New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -105,9 +109,7 @@ struct WeekView: View {
                         dayRow(store.today + i)
                     }
                 }
-                .padding(.horizontal, 10)
-                .panel(30)
-                .padding(.horizontal, 6)
+                .panel()
                 later
                 Text("Tap a day to zoom in. Hold a task to drag it to another day.")
                     .font(.footnote).foregroundStyle(Ink.soft).multilineTextAlignment(.center).frame(maxWidth: .infinity)
@@ -135,7 +137,8 @@ struct WeekView: View {
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
         .sheet(item: $event) { EventEditor(event: $0) }
-        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { show(store.today + 2) } }
+        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { show(store.today + 2) }
+            if store.demo, UserDefaults.standard.string(forKey: "open") == "event" { event = Event(day: store.today, start: 17 * 60, end: 18 * 60) } }
     }
 
     /// Open tasks after the seven days above
@@ -150,8 +153,7 @@ struct WeekView: View {
                     TodoRow(todo: t) { editing = t }
                 }
             }
-            .panel(30)
-            .padding(.horizontal, 6)
+            .panel()
         }
     }
 
@@ -210,6 +212,7 @@ struct BetterView: View {
     @State private var goal: Goal?
     @State private var answer = ""
     @State private var mood = 2
+    @FocusState private var writing: Bool
     static let moods = ["Rough", "Low", "Okay", "Good", "Great"]
     private static let questions = [
         "What went well today?", "What was hard, and what did you do about it?", "What did you learn today?",
@@ -221,14 +224,26 @@ struct BetterView: View {
     private var color: Color { energyColor(Double(store.data.energy)) }
 
     var body: some View {
-        Screen(title: "Better") {
-            habits
-            goals
-            journal
+        ScrollViewReader { page in
+            Screen(title: "Better") {
+                habits
+                goals
+                journal
+            }
+            .onChange(of: writing) { _, on in if on { showSave(page, after: 0.35) } }
+            .onChange(of: answer) { _, _ in if writing { showSave(page, after: 0) } }
         }
         .sheet(item: $goal) { GoalEditor(goal: $0) }
         .onAppear { if let w = written { answer = w.text; mood = w.mood } }
         .onChange(of: store.today) { _, _ in answer = ""; mood = 2 }
+    }
+
+    /// Keeps the save button above the keyboard while you write
+    private func showSave(_ page: ScrollViewProxy, after wait: Double) {
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            withAnimation(.smooth(duration: 0.3)) { page.scrollTo("save", anchor: .bottom) }
+        }
     }
 
     private var habits: some View {
@@ -308,7 +323,7 @@ struct BetterView: View {
         VStack(alignment: .leading, spacing: 14) {
             Heading(text: "Journal", side: written == nil ? "" : "Saved")
             Text(question).font(.title3.weight(.medium))
-            TextField("Answer", text: $answer, prompt: Text("Write a line or two").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(3...8)
+            TextField("Answer", text: $answer, prompt: Text("Write a line or two").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(3...8).focused($writing)
             Hairline()
             Picker("How was today?", selection: $mood) {
                 ForEach(0..<5, id: \.self) { Text(Self.moods[$0]).tag($0) }
@@ -316,6 +331,7 @@ struct BetterView: View {
             .pickerStyle(.segmented)
             Button(written == nil ? "Save today" : "Update") { write() }
                 .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && written == nil)
+                .id("save")
             ForEach(store.data.journal.filter { $0.day != store.today }.suffix(3).reversed()) { e in
                 Hairline()
                 VStack(alignment: .leading, spacing: 4) {
@@ -334,7 +350,7 @@ struct BetterView: View {
             d.journal.append(JournalEntry(day: store.today, mood: mood, question: question, text: answer)); d.xp += 10
         }
         withAnimation { store.data = d }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        hideKeyboard()
         Feel.success(store.data)
     }
 }
@@ -347,12 +363,16 @@ struct GoalEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Goal, like finish a book", text: $goal.title)
-                TextField("Counted in, like chapters", text: $goal.unit)
-                Stepper("Target: \(goal.target)", value: $goal.target, in: 1...1000)
-                Stepper("Now: \(goal.now)", value: $goal.now, in: 0...1000)
-                if exists { Button("Delete", role: .destructive) { store.data.goals.removeAll { $0.id == goal.id }; dismiss() } }
+                Group {
+                    TextField("Goal, like finish a book", text: $goal.title)
+                    TextField("Counted in, like chapters", text: $goal.unit)
+                    Stepper("Target: \(goal.target)", value: $goal.target, in: 1...1000)
+                    Stepper("Now: \(goal.now)", value: $goal.now, in: 0...1000)
+                    if exists { Button("Delete", role: .destructive) { store.data.goals.removeAll { $0.id == goal.id }; dismiss() } }
+                }
+                .listRowBackground(Color.white.opacity(0.12))
             }
+            .cardForm()
             .navigationTitle(exists ? "Edit goal" : "New goal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -398,6 +418,7 @@ struct ProgressTab: View {
             }
             .panel()
             keptUp
+            HealthPanel()
 
             VStack(alignment: .leading, spacing: 12) {
                 let picked = touched.map(Day.index)

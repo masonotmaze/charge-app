@@ -53,10 +53,11 @@ struct Root: View {
         }
         .onChange(of: tab, initial: true) { _, now in
             opened.insert(now)
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            hideKeyboard()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = true } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
+        .keyboardSafe()
         .scrollIndicators(.never)
         .sheet(isPresented: $settings) { SettingsView() }
         .tint(energyColor(Double(store.data.energy)))
@@ -157,7 +158,7 @@ struct Screen<Content: View>: View {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Card.side)
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -165,10 +166,45 @@ struct Screen<Content: View>: View {
 }
 
 extension View {
-    func panel(_ radius: CGFloat = 24) -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: radius))
+    func panel() -> some View {
+        padding(Card.inside).frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
     }
+    /// A form that looks like the cards: the landscape behind it, glassy rows, same corners and margins
+    func cardForm() -> some View {
+        scrollContentBackground(.hidden)
+            .contentMargins(.horizontal, Card.side, for: .scrollContent)
+            .background { Backdrop() }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.never)
+            .keyboardSafe()
+    }
+    /// Lifts the page above the keyboard and puts a Done button on top of it, also for number pads
+    func keyboardSafe() -> some View { modifier(KeyboardSafe()) }
+}
+
+struct KeyboardSafe: ViewModifier {
+    @State private var typing = false
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if typing {
+                    Button { hideKeyboard() } label: {
+                        Text("Done").font(.headline).padding(.horizontal, 18).frame(height: 44).contentShape(Capsule())
+                    }
+                    .buttonStyle(Press())
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(.trailing, Card.side).padding(.vertical, 8)
+                    .transition(.opacity)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = true } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in withAnimation(.smooth(duration: 0.2)) { typing = false } }
+    }
+}
+
+@MainActor func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
 struct Heading: View {
@@ -250,41 +286,45 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Background") {
-                    Picker("Photo", selection: $store.data.background) {
-                        Text("Denali at dusk").tag("denali")
-                        Text("Kobuk Valley snow").tag("kobuk")
-                        if FileManager.default.fileExists(atPath: Backdrop.ownPhoto.path) { Text("My photo").tag("own") }
-                    }
-                    PhotosPicker("Use my own photo", selection: $photo, matching: .images)
-                }
-                Section {
-                    ForEach(1...7, id: \.self) { d in
-                        Toggle(Calendar.current.weekdaySymbols[d - 1], isOn: Binding(
-                            get: { store.data.restDays.contains(d) },
-                            set: { on in if on { store.data.restDays.insert(d) } else if store.data.restDays.count > 1 { store.data.restDays.remove(d) } }))
-                    }
-                } header: { Text("Rest days") } footer: { Text("Stretching and an easy walk, or a shorter home workout when your battery is at 95% or more. Keep at least one, two is better: muscles grow while you rest.") }
-                Section {
-                    Stepper("Heaviest dumbbell: \(store.data.maxWeight) lb", value: $store.data.maxWeight, in: 1...25)
-                } footer: { Text("The trainer never picks more than this.") }
-                Section {
-                    Toggle("Reminders", isOn: Binding(get: { store.data.reminders }, set: { on in
-                        Task {
-                            let ok = on ? await Reminders.turnOn() : false
-                            denied = on && !ok
-                            store.data.reminders = ok
-                            Reminders.update(store.data)
+                Group {
+                    Section("Background") {
+                        Picker("Photo", selection: $store.data.background) {
+                            Text("Denali at dusk").tag("denali")
+                            Text("Kobuk Valley snow").tag("kobuk")
+                            if FileManager.default.fileExists(atPath: Backdrop.ownPhoto.path) { Text("My photo").tag("own") }
                         }
-                    }))
-                    Toggle("Sounds", isOn: $store.data.sound)
-                    Toggle("Vibration", isOn: $store.data.haptics)
-                } footer: {
-                    Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, and 8 pm the night before homework is due.")
+                        PhotosPicker("Use my own photo", selection: $photo, matching: .images)
+                    }
+                    Section {
+                        ForEach(1...7, id: \.self) { d in
+                            Toggle(Calendar.current.weekdaySymbols[d - 1], isOn: Binding(
+                                get: { store.data.restDays.contains(d) },
+                                set: { on in if on { store.data.restDays.insert(d) } else if store.data.restDays.count > 1 { store.data.restDays.remove(d) } }))
+                        }
+                    } header: { Text("Rest days") } footer: { Text("Stretching and an easy walk, or a shorter home workout when your battery is at 95% or more. Keep at least one, two is better: muscles grow while you rest.") }
+                    Section {
+                        Stepper("Heaviest dumbbell: \(store.data.maxWeight) lb", value: $store.data.maxWeight, in: 1...25)
+                    } footer: { Text("The trainer never picks more than this.") }
+                    Section {
+                        Toggle("Reminders", isOn: Binding(get: { store.data.reminders }, set: { on in
+                            Task {
+                                let ok = on ? await Reminders.turnOn() : false
+                                denied = on && !ok
+                                store.data.reminders = ok
+                                Reminders.update(store.data)
+                            }
+                        }))
+                        Toggle("Sounds", isOn: $store.data.sound)
+                        Toggle("Vibration", isOn: $store.data.haptics)
+                    } footer: {
+                        Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, and 8 pm the night before homework is due.")
+                    }
+                    ConnectSections()
+                    Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }
                 }
-                ConnectSections()
-                Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }
+                .listRowBackground(Color.white.opacity(0.12))
             }
+            .cardForm()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

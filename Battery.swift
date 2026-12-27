@@ -314,7 +314,7 @@ struct BatteryControl: View {
                     )
             }
             .frame(height: 108)
-            .glassEffect(.regular, in: .rect(cornerRadius: 26))
+            .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
             Capsule().fill(motion.shown > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
         }
         .onChange(of: held) { _, on in

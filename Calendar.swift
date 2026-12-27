@@ -91,7 +91,7 @@ struct DayPage: View {
                 .offset(y: flight.height * 0.5 * shift)
                 .opacity(zoom)
             }
-            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 84)
+            .padding(.horizontal, Card.side).padding(.top, 8).padding(.bottom, 84)
         }
         .onAppear { month = Day.date(picked) }
     }
@@ -189,7 +189,7 @@ struct DayPage: View {
     }
 
     @ViewBuilder private func comingUp(_ color: Color) -> some View {
-        let next = (store.data.events ?? []).filter { $0.day > store.today }.sorted { ($0.day, $0.start ?? -1) < ($1.day, $1.start ?? -1) }.prefix(4)
+        let next = ((store.data.events ?? []) + store.phoneEvents.values.joined()).filter { $0.day > store.today }.sorted { ($0.day, $0.start ?? -1) < ($1.day, $1.start ?? -1) }.prefix(4)
         if !next.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Heading(text: "Coming up")
@@ -263,25 +263,54 @@ struct EventEditor: View {
     private var exists: Bool { (store.data.events ?? []).contains { $0.id == event.id } }
 
     var body: some View {
+        if let calendar = event.calendar { imported(calendar) } else { editor }
+    }
+
+    /// Events from the iPhone's calendars are only shown
+    private func imported(_ calendar: String) -> some View {
         NavigationStack {
             Form {
-                TextField("What's happening?", text: $event.title)
-                DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
-                Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
-                if let start = event.start {
-                    DatePicker("Starts", selection: Binding(get: { Day.moment(event.day, start) }, set: { now in
-                        let length = max(15, (event.end ?? start + 60) - start), at = Day.minute(now)
-                        event.start = at
-                        event.end = min(24 * 60 - 1, at + length)
-                    }), displayedComponents: .hourAndMinute)
-                    DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
-                               in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
+                Group {
+                    Text(event.title).font(.title3.weight(.semibold))
+                    LabeledContent("Date", value: Day.date(event.day).formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                    LabeledContent("Time", value: event.start.map { at in Day.clock(at) + (event.end.map { " to " + Day.clock($0) } ?? "") } ?? "All day")
+                    if let notes = event.notes { Text(notes) }
+                    Text("From \(calendar). Change it in the Calendar app.").font(.footnote).foregroundStyle(Ink.soft)
                 }
-                TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
-                if exists {
-                    Button("Delete", role: .destructive) { withAnimation { store.data.events?.removeAll { $0.id == event.id } }; dismiss() }
-                }
+                .listRowBackground(Color.white.opacity(0.12))
             }
+            .cardForm()
+            .navigationTitle("Event")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var editor: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    TextField("What's happening?", text: $event.title)
+                    DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
+                    Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
+                    if let start = event.start {
+                        DatePicker("Starts", selection: Binding(get: { Day.moment(event.day, start) }, set: { now in
+                            let length = max(15, (event.end ?? start + 60) - start), at = Day.minute(now)
+                            event.start = at
+                            event.end = min(24 * 60 - 1, at + length)
+                        }), displayedComponents: .hourAndMinute)
+                        DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
+                                   in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
+                    }
+                    TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
+                    if exists {
+                        Button("Delete", role: .destructive) { withAnimation { store.data.events?.removeAll { $0.id == event.id } }; dismiss() }
+                    }
+                }
+                .listRowBackground(Color.white.opacity(0.12))
+            }
+            .cardForm()
             .navigationTitle(exists ? "Edit event" : "New event")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

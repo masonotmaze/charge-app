@@ -1,0 +1,257 @@
+import XCTest
+
+/// Presses the app's buttons with its made-up data and checks what they do. Pictures land in /tmp/charge-shots.
+final class Buttons: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() { continueAfterFailure = true }
+
+    private func start(_ more: String...) {
+        app.launchArguments = ["-demo", "YES"] + more
+        app.launch()
+    }
+    private func shot(_ name: String) {
+        try? FileManager.default.createDirectory(atPath: "/tmp/charge-shots", withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/charge-shots/\(name).png"))
+    }
+    private func tab(_ name: String) { app.tabBars.buttons[name].tap() }
+    private func text(_ s: String) -> XCUIElement { app.staticTexts[s].firstMatch }
+    private func like(_ s: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch }
+    private func button(_ s: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", s)).firstMatch }
+    private func sees(_ e: XCUIElement, _ what: String, line: UInt = #line) { XCTAssertTrue(e.waitForExistence(timeout: 4), "Missing: \(what)", line: line) }
+    private func gone(_ e: XCUIElement, _ what: String, line: UInt = #line) { XCTAssertTrue(e.waitForNonExistence(timeout: 4), "Still there: \(what)", line: line) }
+    /// Scrolls until it's clear of the tab bar
+    private func reach(_ e: XCUIElement) {
+        for _ in 0..<9 where !(e.exists && e.isHittable && e.frame.maxY < app.frame.height - 110) { app.swipeUp(velocity: 500) }
+    }
+    private func flip(_ name: String) { app.switches[name].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+    private func on(_ name: String) -> Bool { app.switches[name].firstMatch.value as? String == "1" }
+
+    func testTabs() {
+        start()
+        for name in ["Week", "Better", "Progress", "Health", "XP"] {
+            tab(name); sees(text(name), name)
+            sleep(1); shot("tab-\(name)")
+            app.swipeUp(); sleep(1); shot("tab-\(name)-lower")
+            app.swipeUp(); app.swipeUp(); sleep(1); shot("tab-\(name)-end")
+        }
+        tab("Today"); sees(app.buttons["Settings"], "Settings button")
+    }
+
+    func testBattery() {
+        start("-energy", "59")
+        let bar = app.descendants(matching: .any)["Energy"].firstMatch
+        sees(bar, "battery")
+        let top = bar.frame.minY
+        func point(_ x: Double, _ y: Double = 0.5) -> XCUICoordinate { bar.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+        point(0.5).press(forDuration: 0.05, thenDragTo: point(0.5, -1.2))
+        sleep(1)
+        XCTAssertEqual(bar.value as? String, "59 percent", "Scrolling from the battery changed the energy")
+        shot("today-scrolled")
+        app.swipeDown(); app.swipeDown(); sleep(1)
+        point(0.57).press(forDuration: 0.1, thenDragTo: point(0.95)); sleep(1)
+        XCTAssertGreaterThan(Int((bar.value as? String ?? "").prefix { $0.isNumber }) ?? 0, 85)
+        XCTAssertEqual(bar.frame.minY, top, accuracy: 1, "The battery jumped while the text above it changed")
+        shot("today-high")
+        point(0.25).tap(); sleep(1)
+        XCTAssertLessThan(Int((bar.value as? String ?? "").prefix { $0.isNumber }) ?? 99, 35)
+        XCTAssertEqual(bar.frame.minY, top, accuracy: 1)
+        shot("today-low")
+        app.swipeUp(); sleep(1); shot("today-low-lower")
+    }
+
+    func testSettings() {
+        start()
+        app.buttons["Settings"].tap()
+        sees(app.switches["Sunday"], "rest days")
+        shot("settings")
+        // The made-up data has one rest day, which can't be switched off
+        let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        let last = days.first { on($0) } ?? "", other = days.first { !on($0) } ?? ""
+        flip(last); XCTAssertTrue(on(last), "The last rest day went off")
+        flip(other); XCTAssertTrue(on(other), "\(other) didn't go on")
+        flip(last); XCTAssertFalse(on(last), "\(last) didn't go off")
+        app.steppers.firstMatch.buttons.element(boundBy: 0).tap()
+        sees(like("Heaviest dumbbell: 9 lb"), "9 lb")
+        reach(app.switches["Vibration"])
+        for name in ["Sounds", "Vibration"] { let was = on(name); flip(name); XCTAssertNotEqual(on(name), was, name) }
+        shot("settings-lower")
+        app.swipeUp(); app.swipeUp(); sleep(1); shot("settings-end")
+        for name in ["Add Google Calendar", "Add Google Health"] where like(name).exists && like(name).isHittable { like(name).tap() }
+        app.buttons["Done"].firstMatch.tap()
+        gone(app.switches["Vibration"], "settings")
+    }
+
+    func testBackgroundPicker() {
+        start()
+        app.buttons["Settings"].tap()
+        button("Photo").tap()
+        sees(app.buttons["Kobuk Valley snow"], "photo choice")
+        app.buttons["Kobuk Valley snow"].tap(); sleep(1); shot("kobuk-settings")
+        app.buttons["Done"].firstMatch.tap(); sleep(1); shot("kobuk")
+    }
+
+    func testReadingTimer() {
+        start()
+        button("Read").tap(); sees(app.buttons["Start"], "Start")
+        app.buttons["Close"].tap(); gone(app.buttons["Start"], "timer")
+        button("Read").tap(); app.buttons["Start"].tap()
+        sees(app.buttons["Pause"], "Pause")
+        sleep(32)
+        app.buttons["Close"].tap(); sees(app.alerts.firstMatch, "question before leaving")
+        shot("timer-leave")
+        app.alerts.buttons["Go back"].tap()
+        sees(app.buttons["Keep going"], "Keep going"); shot("timer-paused")
+        app.buttons["Save time"].tap()
+        sees(like("Done"), "reading marked done")
+        sleep(1); shot("today-read-done")
+    }
+
+    func testWorkout() {
+        start("-energy", "50", "-open", "workout")
+        sees(app.buttons["Finish set"], "Finish set"); sleep(1); shot("workout")
+        app.steppers.firstMatch.buttons.element(boundBy: 1).tap()
+        app.buttons["Finish set"].tap()
+        sees(app.buttons["Skip rest"], "Skip rest"); shot("workout-rest")
+        app.buttons["Close"].tap(); sees(app.alerts.firstMatch, "question before leaving"); app.alerts.buttons["Go back"].tap()
+        app.buttons["Skip rest"].tap(); sees(app.buttons["Finish set"], "next set")
+        app.buttons["Something hurts"].tap(); app.alerts.buttons["I'm fine, go back"].tap()
+        for _ in 0..<20 where app.buttons["Finish set"].exists {
+            app.buttons["Finish set"].tap()
+            if app.buttons["Skip rest"].waitForExistence(timeout: 1.5) { app.buttons["Skip rest"].tap(); _ = app.buttons["Finish set"].waitForExistence(timeout: 2) }
+        }
+        sees(app.buttons["Just right"], "how it felt"); shot("workout-done")
+        app.buttons["Just right"].tap()
+        gone(app.buttons["Just right"], "workout")
+        sees(app.buttons["Settings"], "Today again")
+    }
+
+    func testWorkoutHurts() {
+        start("-energy", "50", "-open", "workout")
+        app.buttons["Finish set"].tap()
+        app.buttons["Something hurts"].tap(); app.alerts.buttons["End workout"].tap()
+        sees(text("1 set logged."), "1 set logged")
+    }
+
+    func testOutside() {
+        start("-energy", "100")
+        let walk = button("Walk"); reach(walk); walk.tap()
+        sees(like("then log it here"), "walk page"); shot("outside")
+        app.steppers.firstMatch.buttons.element(boundBy: 1).tap(); sees(like("21 minutes"), "21 minutes")
+        app.textFields.element(boundBy: 0).tap(); app.typeText("120"); sleep(1); shot("outside-typing")
+        app.buttons["Done"].firstMatch.tap()
+        reach(app.buttons["Save"]); app.buttons["Save"].tap()
+        gone(like("then log it here"), "walk page")
+        tab("Progress")
+        let row = like("120 calories"); reach(row); sees(row, "walk in Progress"); shot("progress-outside")
+    }
+
+    func testTicksGiveXP() {
+        start("-energy", "100")
+        let bag = button("Pack gym bag"); reach(bag); bag.tap()
+        tab("XP"); sees(like("55 XP"), "10 more XP")
+        tab("Today"); bag.tap()
+        tab("XP"); sees(like("45 XP"), "XP taken back")
+    }
+
+    func testWeekAdds() {
+        start()
+        tab("Week")
+        app.buttons["Add"].tap(); sleep(1); shot("dock")
+        app.buttons["Add to-do"].tap()
+        let title = app.textFields["What is it?"]; sees(title, "to-do page")
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        title.tap(); title.typeText("Water plants"); sleep(1); shot("todo-typing")
+        app.buttons["Done"].firstMatch.tap()
+        app.swipeUp()
+        flip("Set a time"); flip("Homework"); sleep(1); shot("todo")
+        app.buttons["Save"].tap()
+        sees(button("Water plants"), "the new to-do"); sleep(1); shot("week-added")
+        let row = button("Water plants"); reach(row); row.tap()
+        sees(app.navigationBars["Edit"], "Edit")
+        app.swipeUp(); app.swipeUp(); reach(app.buttons["Delete"]); app.buttons["Delete"].tap()
+        gone(button("Water plants"), "the deleted to-do")
+
+        app.swipeDown(); app.swipeDown()
+        app.buttons["Add"].tap(); app.buttons["Add event"].tap()
+        let name = app.textFields["What's happening?"]; sees(name, "event page")
+        name.tap(); name.typeText("Concert"); app.buttons["Done"].firstMatch.tap()
+        flip("All day"); gone(app.staticTexts["Starts"], "times of an all day event"); flip("All day")
+        app.buttons["Save"].tap()
+        sees(button("Concert"), "the new event"); sleep(1); shot("week-event")
+        tab("Today"); let there = like("Concert"); reach(there); sees(there, "event in Today"); shot("today-event")
+    }
+
+    func testTaskCancel() {
+        start()
+        tab("Week"); app.buttons["Add"].tap(); app.buttons["Add task"].tap()
+        sees(app.navigationBars["New task"], "New task"); app.buttons["Cancel"].tap()
+    }
+
+    func testWeekMove() {
+        start("-energy", "15")
+        tab("Week")
+        let row = button("Laundry"); reach(row)
+        row.press(forDuration: 1.2)
+        let today = app.buttons["Move to today"]; sees(today, "menu"); sleep(1); shot("week-menu"); today.tap()
+        sleep(1)
+        tab("Today"); let there = button("Laundry"); reach(there); sees(there, "Laundry on today, also at 15%")
+    }
+
+    func testDayAndCalendar() {
+        start()
+        tab("Week")
+        text("27").exists ? text("27").tap() : app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Today, '")).firstMatch.tap()
+        sees(app.buttons["Close"], "day page"); sleep(1); shot("day")
+        app.swipeUp(); sleep(1); shot("day-lower")
+        let hour = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add an event at 2:00'")).firstMatch
+        reach(hour); hour.tap(); sees(app.navigationBars["New event"], "event from an hour"); app.buttons["Cancel"].tap()
+        for _ in 0..<4 where !app.buttons["Close"].isHittable { app.swipeDown() }
+        app.buttons["Close"].tap(); sees(app.buttons["Calendar"], "Week again"); sleep(1)
+
+        app.buttons["Calendar"].tap(); sees(app.buttons["Next month"], "calendar"); sleep(1)
+        let before = Date().formatted(.dateTime.month(.wide).year())
+        app.buttons["Next month"].tap(); gone(text(before), before)
+        app.buttons["Previous month"].tap(); sees(text(before), before)
+        for _ in 0..<2 { app.buttons["Next month"].tap(); sleep(1) }
+        let school = app.buttons.matching(NSPredicate(format: "label CONTAINS ', school'")).firstMatch
+        sees(school, "a school day"); shot("calendar-later"); school.tap()
+        let late = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Late start'")).firstMatch
+        sees(late, "late start"); sleep(1); shot("school-day")
+        late.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); sleep(1)
+        XCTAssertEqual(late.value as? String, "1"); shot("school-day-late")
+        app.buttons["Close"].tap(); sees(app.buttons["Calendar"], "Week again")
+        sleep(1); app.buttons["Calendar"].tap(); sees(app.buttons["Next month"], "calendar again"); sleep(1)
+        button("Dentist").tap(); sees(app.buttons["Close"], "Dentist's day"); sleep(1); shot("dentist")
+    }
+
+    func testHealth() {
+        start()
+        tab("Health")
+        let row = button("Heart rate"); reach(row); sees(row, "heart rate"); row.tap()
+        sees(app.buttons["Week"].firstMatch, "trend"); sleep(1); shot("trend")
+        app.segmentedControls.buttons["Week"].tap(); sleep(1); shot("trend-week")
+        app.buttons["Close"].tap(); gone(app.segmentedControls.firstMatch, "trend")
+    }
+
+    func testBetter() {
+        start()
+        tab("Better")
+        let bed = button("Make my bed"); sees(bed, "habit")
+        sees(text("1 of 3"), "1 of 3"); bed.tap(); sees(text("0 of 3"), "0 of 3"); bed.tap(); sees(text("1 of 3"), "1 of 3 again")
+        let add = app.textFields.element(boundBy: 0); add.tap(); add.typeText("Drink water\n")
+        sees(button("Drink water"), "new habit")
+        button("Drink water").press(forDuration: 1.2); app.buttons["Delete"].tap(); gone(button("Drink water"), "deleted habit")
+        let plus = button("Add one to"); reach(plus); plus.tap(); sees(like("34 of 50"), "goal went up")
+        app.buttons["Add a goal"].tap()
+        let goal = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Goal'")).firstMatch
+        sees(goal, "goal page"); goal.tap(); goal.typeText("Read books"); sleep(1); shot("goal")
+        app.buttons["Save"].tap(); sees(like("Read books"), "new goal")
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Write a line or two'")).firstMatch
+        reach(answer); answer.tap(); app.typeText("Good practice"); sleep(1); shot("journal-typing")
+        app.buttons["Done"].firstMatch.tap(); sleep(1)
+        reach(app.buttons["Save today"])
+        let great = app.buttons["Great"]; if great.isHittable { great.tap(); XCTAssertTrue(great.isSelected, "Great") }
+        app.buttons["Save today"].tap(); sees(app.buttons["Update"], "journal saved"); sleep(1); shot("journal-saved")
+    }
+}

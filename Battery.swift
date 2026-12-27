@@ -5,11 +5,23 @@ import AudioToolbox
 
 @MainActor
 enum Feel {
-    private static let tick = UISelectionFeedbackGenerator()
-    private static let bump = UIImpactFeedbackGenerator(style: .medium)
+    private static let tick = UIImpactFeedbackGenerator(style: .medium)
+    private static let bump = UIImpactFeedbackGenerator(style: .heavy)
     private static let note = UINotificationFeedbackGenerator()
-    static func step(_ d: SavedData) { if d.haptics { tick.selectionChanged() } }
-    static func tap(_ d: SavedData) { if d.haptics { bump.impactOccurred() } }
+    private static var lastTick = 0.0
+    /// Wakes the motor so the first tick isn't late
+    static func ready(_ d: SavedData) { if d.haptics { tick.prepare(); bump.prepare() } }
+    /// One tick per percent, firmer on every ten and at both ends. A quick swipe skips some, so they stay separate ticks.
+    static func step(_ value: Int, _ d: SavedData) {
+        guard d.haptics else { return }
+        let mark = value % 10 == 0 || value == 15
+        let now = CACurrentMediaTime()
+        guard mark || now - lastTick > 0.03 else { return }
+        lastTick = now
+        tick.impactOccurred(intensity: mark ? 1 : 0.65)
+    }
+    static func pick(_ d: SavedData) { if d.haptics { tick.impactOccurred(intensity: 0.7) } }
+    static func tap(_ d: SavedData) { if d.haptics { bump.impactOccurred(intensity: 0.85) } }
     static func success(_ d: SavedData) {
         if d.haptics { note.notificationOccurred(.success) }
     }
@@ -21,82 +33,88 @@ enum Feel {
 
 // MARK: - Motion
 
-/// `line` is where the finger is. `shown` is what the fill and the number show.
-/// Slow drags follow the finger. A quick drag holds still for a moment, then rushes after it.
+/// `line` is where the finger is. `fill` is the bar: right under a finger that drags, a short glide to one that taps far away.
+/// `shown` is the number, which counts up or down behind it and settles softly.
 @MainActor
 final class EnergyMotion: ObservableObject {
-    @Published private(set) var line: Double
+    private(set) var line: Double
+    private(set) var fill: Double
     @Published private(set) var shown: Double
-    /// How far the liquid's edge bends. It keeps rocking for a moment after a quick move.
-    private(set) var slosh = 0.0
-    private var sloshSpeed = 0.0
+    /// Percent per second. The number blurs with it.
+    private(set) var speed = 0.0
+    /// Every percent the bar passes while you move it
     var stepped: (Int) -> Void = { _ in }
+    /// The new energy, at most ten times a second, so the plan below doesn't slow the drag down
+    var changed: (Int) -> Void = { _ in }
     var calm = false
-    private var speed = 0.0
-    private var finger = 0.0
-    private var lastLine = 0.0
-    private var holdUntil = 0.0
-    private var chasing = false
-    private var lastStep = 0
+    /// The bar has reached the finger and stays there
+    private var caught = false
+    private var held = false
+    private var byHand = false
+    private var lastStep: Int
+    private var lastSent: Int
+    private var sentAt = 0.0
     private var link: CADisplayLink?
     private var before = 0.0
 
     init(_ value: Int) {
-        line = Double(value); shown = Double(value); lastLine = Double(value); lastStep = value
+        line = Double(value); fill = line; shown = line; lastStep = value; lastSent = value
     }
 
+    /// Moved by the person
     func move(to value: Double) {
+        byHand = true
         line = min(100, max(15, value))
         start()
     }
-    func set(_ value: Int) { move(to: Double(value)) }
+    /// Shows a saved value: no ticks, and nothing is saved again
+    func set(_ value: Int) {
+        byHand = false
+        line = Double(value); lastSent = value
+        start()
+    }
+    func hold(_ on: Bool) { held = on; if !on { caught = false } }
 
     private func start() {
         guard link == nil else { return }
-        before = CACurrentMediaTime(); lastLine = line == shown ? line : lastLine
+        before = CACurrentMediaTime()
         let l = CADisplayLink(target: Ticker { [weak self] in self?.frame() }, selector: #selector(Ticker.fire))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
         link = l
     }
-    private func stop() { link?.invalidate(); link = nil; chasing = false; finger = 0; speed = 0; slosh = 0; sloshSpeed = 0 }
+    private func stop() { link?.invalidate(); link = nil; speed = 0 }
 
     private func frame() {
         let now = CACurrentMediaTime()
         let dt = min(1.0 / 30, max(0.001, now - before))
         before = now
-        finger = finger * 0.8 + abs(line - lastLine) / dt * 0.2
-        lastLine = line
-        let gap = line - shown
 
+        if abs(line - fill) < 1.5, held { caught = true }
+        fill = calm || caught || abs(line - fill) < 0.05 ? line : fill + (line - fill) * (1 - exp(-dt * 16))
+
+        // The number always rests on a whole percent, also while a finger holds the bar between two
+        let goal = line.rounded()
         if calm {
-            shown = line; slosh = 0; sloshSpeed = 0
+            speed = 0; shown = goal
         } else {
-            if finger > 110, !chasing, abs(gap) > 4 { chasing = true; holdUntil = now + 0.32 }
-            if now >= holdUntil {
-                let stiff = chasing ? 210.0 : 1100.0
-                let damp = chasing ? 25.0 : 64.0
-                // Small steps keep the spring steady
-                for _ in 0..<4 {
-                    let h = dt / 4
-                    speed += ((line - shown) * stiff - speed * damp) * h
-                    shown += speed * h
-                }
-                shown = min(100, max(15, shown))
-            }
-            let pull = min(15, max(-15, speed * 0.09))
-            for _ in 0..<4 {
-                sloshSpeed += ((pull - slosh) * 260 - sloshSpeed * 9) * dt / 4
-                slosh += sloshSpeed * dt / 4
-            }
+            // A third of a second to settle, without overshooting. Under a dragging finger it's faster still, so it keeps up.
+            let pace = caught ? 45.0 : 18.0
+            let off = shown - goal, push = (speed + pace * off) * dt, fade = exp(-pace * dt)
+            speed = (speed - pace * push) * fade
+            var next = min(100, max(15, goal + (off + push) * fade))
+            if abs(goal - next) < 0.12, abs(speed) < 4 { next = goal; speed = 0 }
+            shown = next
         }
-        let whole = Int(shown.rounded())
-        if whole != lastStep { lastStep = whole; stepped(whole) }
-        if abs(line - shown) < 0.02, abs(speed) < 0.5, now >= holdUntil, calm || (abs(slosh) < 0.15 && abs(sloshSpeed) < 2) {
-            shown = line
-            chasing = false
-            if finger < 1 { stop() }
+
+        let whole = Int(fill.rounded())
+        if whole != lastStep {
+            lastStep = whole
+            if byHand { stepped(whole) }
         }
+        let target = Int(goal)
+        if byHand, target != lastSent, now - sentAt > 0.1 { lastSent = target; sentAt = now; changed(target) }
+        if fill == line, shown == goal, !held, !byHand || target == lastSent { stop() }
     }
 }
 
@@ -106,117 +124,124 @@ private final class Ticker: NSObject {
     @MainActor @objc func fire() { run() }
 }
 
-// MARK: - Rolling number
+// MARK: - Counting number
 
-/// Each digit is a strip that turns like a dial, so 58 to 59 passes through everything in between.
+/// Counts to the new percent. Digits smear along their way while it runs, and come into focus as it settles.
 struct RollingNumber: View {
-    var value: Double
+    @ObservedObject var motion: EnergyMotion
     var size: CGFloat
+
     var body: some View {
-        let ones = value.truncatingRemainder(dividingBy: 10)
-        let tens = (value / 10).rounded(.down) + max(0, ones - 9)
-        let hundreds = max(0, value - 99)
-        HStack(spacing: 0) {
-            if hundreds > 0 {
-                Strip(place: 1, size: size)
-                    .frame(width: size * 0.38 * min(1, hundreds), alignment: .trailing).clipped().opacity(min(1, hundreds))
+        // Slow steps stay sharp, so the blur is gone as soon as the digits are readable
+        let value = motion.shown, speed = max(0, abs(motion.speed) - 25)
+        let cell = size * 0.6, height = size * 0.74
+        // The third digit opens up its place between 99 and 100
+        let third = min(1, max(0, value - 99))
+        // Room for the blur, so nothing gets cut off
+        let spare = size * 0.5
+        HStack(alignment: .bottom, spacing: 6) {
+            Canvas { context, box in
+                // Overlapping copies add up to one digit instead of covering each other
+                context.blendMode = .plusLighter
+                let y = box.height / 2
+                draw(&context, place: 1, value: value, speed: speed, at: CGPoint(x: spare + cell * (third + 0.5), y: y))
+                draw(&context, place: 0, value: value, speed: speed, at: CGPoint(x: spare + cell * (third + 1.5), y: y))
+                if third > 0 {
+                    context.opacity = third
+                    context.draw(digit(1), at: CGPoint(x: spare + cell * 0.5, y: y))
+                }
             }
-            Strip(place: tens, size: size)
-            Strip(place: ones, size: size)
+            .frame(width: cell * 3 + spare * 2, height: height + spare * 2)
+            .blur(radius: min(4, speed * 0.03))
+            .padding(-spare)
+            .frame(width: cell * (2 + third), height: height, alignment: .leading)
+            Text("%").font(.display(44, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
         }
+        .foregroundStyle(energyColor(value))
         .accessibilityElement()
-        .accessibilityLabel("\(Int(value.rounded())) percent")
+        .accessibilityLabel("\(Int(motion.line.rounded())) percent energy")
     }
-    struct Strip: View {
-        var place: Double
-        var size: CGFloat
-        var body: some View {
-            let low = place.rounded(.down), part = place - low, height = size * 0.86
-            let a = (Int(low) % 10 + 10) % 10, b = (a + 1) % 10
-            ZStack {
-                digit(a).offset(y: -part * height)
-                digit(b).offset(y: (1 - part) * height)
+
+    private func digit(_ n: Int) -> Text { Text(verbatim: "\(n)").font(.display(size)).foregroundStyle(energyColor(motion.shown)) }
+
+    /// One digit, on its way to the next one. `place` 0 is the ones, 1 the tens.
+    private func draw(_ context: inout GraphicsContext, place: Int, value: Double, speed: Double, at spot: CGPoint) {
+        let whole = Int(value), ones = Double(whole % 10) + value - Double(whole)
+        let now = place == 0 ? whole % 10 : whole / 10 % 10
+        // The tens only move while the ones go from 9 to 0
+        let part = place == 0 ? value - Double(whole) : max(0, ones - 9)
+        let turn = part * part * (3 - 2 * part)
+        let smear = min(size * 0.3, speed * (place == 0 ? 0.35 : 0.08))
+        let copies = smear < 0.5 ? 1 : 11
+        let old = context.resolve(digit(now)), new = context.resolve(digit((now + 1) % 10))
+        let drift = size * 0.16
+        for i in 0..<copies {
+            let along = copies == 1 ? 0 : (Double(i) / Double(copies - 1) - 0.5) * smear
+            context.opacity = (1 - turn) / Double(copies)
+            context.draw(old, at: CGPoint(x: spot.x, y: spot.y + along - drift * turn))
+            if turn > 0 {
+                context.opacity = turn / Double(copies)
+                context.draw(new, at: CGPoint(x: spot.x, y: spot.y + along + drift * (1 - turn)))
             }
-            .frame(width: size * 0.47, height: height)
-            // Digits fade as they turn away, like the edge of a dial
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-        }
-        private func digit(_ n: Int) -> some View {
-            Text(verbatim: "\(n)").font(.display(size, .medium).monospacedDigit()).fixedSize()
         }
     }
 }
 
-// MARK: - The battery
-
-/// Liquid in a tube: square to the walls, with a front edge that bends as it moves
-struct Liquid: Shape {
-    var bend: CGFloat
-    func path(in r: CGRect) -> Path {
-        let left = min(19, r.width / 2), right = min(9, r.width / 2)
-        var p = Path()
-        p.move(to: CGPoint(x: left, y: 0))
-        p.addLine(to: CGPoint(x: r.width - right, y: 0))
-        p.addQuadCurve(to: CGPoint(x: r.width, y: right), control: CGPoint(x: r.width, y: 0))
-        p.addQuadCurve(to: CGPoint(x: r.width, y: r.height - right), control: CGPoint(x: r.width + bend * 2, y: r.height / 2))
-        p.addQuadCurve(to: CGPoint(x: r.width - right, y: r.height), control: CGPoint(x: r.width, y: r.height))
-        p.addLine(to: CGPoint(x: left, y: r.height))
-        p.addArc(center: CGPoint(x: left, y: r.height - left), radius: left, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.addLine(to: CGPoint(x: 0, y: left))
-        p.addArc(center: CGPoint(x: left, y: left), radius: left, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        return p
-    }
-}
+// MARK: - Battery
 
 struct BatteryControl: View {
     @ObservedObject var motion: EnergyMotion
+    var began: () -> Void
     var done: () -> Void
     @State private var grab: Double?
+    /// Also goes back to false when scrolling takes the touch away
+    @GestureState private var held = false
 
     var body: some View {
-        let color = energyColor(motion.shown)
+        let color = energyColor(motion.fill)
         HStack(spacing: 5) {
             GeometryReader { geo in
                 let inset = 7.0
                 let full = geo.size.width - inset * 2
-                let fill = full * motion.shown / 100
-                let line = full * motion.line / 100
-                ZStack(alignment: .leading) {
-                    ZStack(alignment: .topLeading) {
-                        Liquid(bend: motion.slosh).fill(color)
-                        // Light catching the top of the glass
-                        Capsule().fill(.white.opacity(0.38)).frame(height: 3).padding(.horizontal, 16).padding(.top, 7).blur(radius: 0.8)
-                    }
-                    .frame(width: max(34, fill))
+                // A straight front edge, which rounds off to fit the glass only when it's full
+                let front = 5 + 14 * max(0, motion.fill - 94) / 6
+                UnevenRoundedRectangle(topLeadingRadius: 19, bottomLeadingRadius: 19, bottomTrailingRadius: front, topTrailingRadius: front)
+                    .fill(color)
+                    .frame(width: max(34, full * motion.fill / 100))
                     .padding(inset)
-                    // The line you hold. Dark on the liquid, white when it runs ahead of it.
-                    let ahead = motion.line > motion.shown + 2
-                    Capsule()
-                        .fill(ahead ? Color.white : Ink.dark.opacity(0.72))
-                        .frame(width: grab == nil ? 4 : 6, height: geo.size.height * (grab == nil ? 0.4 : 0.62))
-                        .offset(x: inset + line - 16)
-                        .animation(.spring(duration: 0.25), value: grab == nil)
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { g in
-                            let at = (g.location.x - inset) / full * 100
-                            // Grabbing near the line keeps the same distance to it, tapping elsewhere jumps there.
-                            if grab == nil { grab = abs(at - motion.line) < 14 ? motion.line - at : 0 }
-                            motion.move(to: at + (grab ?? 0))
-                        }
-                        .onEnded { _ in
-                            grab = nil
-                            motion.move(to: motion.line.rounded())
-                            done()
-                        }
-                )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .updating($held) { _, on, _ in on = true }
+                            .onChanged { g in
+                                let at = (g.location.x - inset) / full * 100
+                                // Until the finger goes sideways it could be scrolling the page, so the energy waits
+                                if grab == nil, abs(g.translation.width) < 4 || abs(g.translation.height) > abs(g.translation.width) { return }
+                                // Grabbing near the edge keeps the same distance to it, tapping elsewhere glides there.
+                                if grab == nil { grab = abs(at - motion.line) < 14 ? motion.line - at : 0 }
+                                motion.move(to: at + (grab ?? 0))
+                            }
+                            .onEnded { g in
+                                // A tap. This isn't called when scrolling took the touch away.
+                                guard grab == nil, abs(g.translation.width) < 4, abs(g.translation.height) < 10 else { return }
+                                let at = (g.location.x - inset) / full * 100
+                                if abs(at - motion.line) >= 14 { motion.move(to: at.rounded()) }
+                                done()
+                            }
+                    )
             }
             .frame(height: 108)
-            .glassEffect(.regular, in: .rect(cornerRadius: 26))
-            Capsule().fill(motion.shown > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
+            .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
+            Capsule().fill(motion.fill > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
+        }
+        .onChange(of: held) { _, on in
+            motion.hold(on)
+            if on { began(); return }
+            guard grab != nil else { return }
+            grab = nil
+            motion.move(to: motion.line.rounded())
+            done()
         }
         .accessibilityElement()
         .accessibilityLabel("Energy")

@@ -1,0 +1,27 @@
+# Only for the tests. The app itself is built by build-ipa.sh.
+name: Charge
+options: { deploymentTarget: { iOS: "26.0" }, createIntermediateGroups: true }
+settings: { SWIFT_VERSION: "5", CODE_SIGN_IDENTITY: "-", CODE_SIGNING_REQUIRED: false, TARGETED_DEVICE_FAMILY: "1" }
+targets:
+  Charge:
+    type: application
+    platform: iOS
+    sources:
+      - { path: .., includes: ["*.swift", "*.jpg", "*.ttf"] }
+    settings: { INFOPLIST_FILE: ../Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: Charge, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia, ENABLE_DEBUG_DYLIB: false }
+  Rules:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Rules]
+    dependencies: [{ target: Charge }]
+    settings: { GENERATE_INFOPLIST_FILE: true, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.rules }
+  Buttons:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Buttons]
+    dependencies: [{ target: Charge }]
+    settings: { GENERATE_INFOPLIST_FILE: true, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.buttons }
+schemes:
+  Charge:
+    build: { targets: { Charge: all, Rules: [test], Buttons: [test] } }
+    test: { targets: [Rules, Buttons] }

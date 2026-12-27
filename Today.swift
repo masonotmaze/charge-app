@@ -2,48 +2,54 @@ import SwiftUI
 
 struct TodayView: View {
     @EnvironmentObject private var store: Store
-    @StateObject private var motion = EnergyMotion(59)
+    /// Not observed here: only the number and the battery redraw on every frame
+    @State private var motion = EnergyMotion(59)
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var open: Block?
     @State private var settings = false
 
     enum Entry: Identifiable {
-        case block(Block), todo(Todo)
-        var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString } }
+        case block(Block), todo(Todo), school, event(Event)
+        var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString; case .school: return "school"; case .event(let e): return e.id.uuidString } }
     }
-    struct Slot: Identifiable { var id: String; var time: String; var room: Int; var entries: [Entry] = [] }
+    struct Slot: Identifiable { var id: String; var start: Int; var end = 0; var entries: [Entry] = [] }
+    /// Sorts after everything with a time
+    private static let whenever = 24 * 60
 
-    /// Reading before school, moving after school, homework in the evening. To-dos fill what's left.
+    /// The plan, with school, events and timed tasks in between
     private var slots: [Slot] {
-        var morning = Slot(id: "Morning", time: "7:30", room: 30)
-        var after = Slot(id: "After school", time: "4:00", room: 60)
-        var evening = Slot(id: "Evening", time: "8:00", room: 120)
-        for b in store.blocks {
-            switch b.kind {
-            case .read: morning.entries.append(.block(b)); morning.room -= b.minutes
-            case .workout, .outside: after.entries.append(.block(b)); after.room -= b.minutes
-            case .study: evening.entries.append(.block(b)); evening.room -= b.minutes
+        var all: [Slot] = []
+        for p in store.plan {
+            let entry: Entry
+            switch p.part { case .block(let b): entry = .block(b); case .todo(let t): entry = .todo(t) }
+            let start = p.start ?? Self.whenever
+            // Parts right after each other share one time
+            if let i = all.firstIndex(where: { p.moved ? $0.id.hasPrefix("moved") && ($0.start == start || $0.end == start) : $0.id == "home\(p.home)" }) {
+                all[i].entries.append(entry); all[i].end = p.end
+            } else {
+                all.append(Slot(id: (p.moved ? "moved" : "home") + "\(p.moved ? start : p.home)", start: start, end: p.end, entries: [entry]))
             }
         }
-        for t in store.extras {
-            if t.minutes <= morning.room { morning.entries.append(.todo(t)); morning.room -= t.minutes }
-            else if t.minutes <= after.room { after.entries.append(.todo(t)); after.room -= t.minutes }
-            else { evening.entries.append(.todo(t)); evening.room -= t.minutes }
-        }
-        return [morning, after, evening]
+        if School.on(store.today) == .school { all.append(Slot(id: "School", start: store.schoolStarts(store.today), entries: [.school])) }
+        for e in store.events(on: store.today) { all.append(Slot(id: e.id.uuidString, start: e.start ?? -1, entries: [.event(e)])) }
+        for t in store.extras { if let at = t.start { all.append(Slot(id: t.id.uuidString, start: at, entries: [.todo(t)])) } }
+        return all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
+    }
+    private func time(_ start: Int, spoken: Bool = false) -> String {
+        start < 0 ? "All day" : start >= Self.whenever ? "Any time" : spoken ? Day.clock(start) : Day.dial(start)
     }
 
     private var total: Int {
         store.blocks.reduce(0) { $0 + $1.minutes } + store.extras.reduce(0) { $0 + $1.minutes }
     }
     private var line: String {
-        if store.data.energyByDay[store.today] == nil { return "How much energy do you have today? Drag the line." }
+        if store.data.energyByDay[store.today] == nil { return "How much energy do you have today? Slide the battery." }
         return store.allDone ? "All done. The rest of the day is yours." : Plan.summary(store.data.energy)
     }
     private var moved: Int { store.data.todos.filter(store.wasMoved).count }
 
     var body: some View {
-        let color = energyColor(motion.shown)
+        let color = energyColor(Double(store.data.energy))
         Screen(title: nil) {
             HStack {
                 Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium))
@@ -57,36 +63,47 @@ struct TodayView: View {
             .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .lastTextBaseline, spacing: 4) {
-                    RollingNumber(value: motion.shown, size: 132)
-                    Text("%").font(.display(40, .medium)).padding(.bottom, 14).accessibilityHidden(true)
-                }
-                .foregroundStyle(color)
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
-                ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).id(line).transition(.blurReplace) }
+                RollingNumber(motion: motion, size: 132)
+                ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
                     .animation(.smooth(duration: 0.35), value: line)
             }
 
             VStack(spacing: 8) {
-                BatteryControl(motion: motion) { store.setEnergy(Int(motion.line.rounded())); Feel.tap(store.data) }
-                HStack { Text("15%"); Spacer(); Text("100%") }
-                    .font(.footnote).foregroundStyle(.white.opacity(0.75)).padding(.horizontal, 8)
+                BatteryControl(motion: motion) {
+                    Feel.ready(store.data)
+                } done: {
+                    store.setEnergy(Int(motion.line.rounded()))
+                    Feel.tap(store.data)
+                }
+                // 15% sits under the lowest point the bar goes to, not under the empty edge
+                Text("100%").padding(.trailing, 18).frame(maxWidth: .infinity, alignment: .trailing)
+                    .overlay {
+                        GeometryReader { g in Text("15%").fixedSize().position(x: 7 + (g.size.width - 25) * 0.15, y: g.size.height / 2) }
+                    }
+                    .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                Heading(text: "Your day", side: total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min")
+                Heading(text: "Your day", side: Day.length(total))
                 ForEach(slots) { slot in
                     if !slot.entries.isEmpty {
                         Hairline()
                         HStack(alignment: .top, spacing: 14) {
-                            Text(slot.time).font(.system(.title3, weight: .semibold).width(.condensed).monospacedDigit())
-                                .frame(width: 42, alignment: .leading)
-                                .accessibilityLabel("\(slot.id), \(slot.time)")
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                                // Two rows can both say 7:30
+                                if slot.start >= 0, slot.start < Self.whenever {
+                                    Text(slot.start < 12 * 60 ? "AM" : "PM").font(.caption2.weight(.medium)).foregroundStyle(Ink.soft)
+                                }
+                            }
+                                .lineLimit(1).minimumScaleFactor(0.5)
+                                .frame(width: 52, alignment: .leading)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(time(slot.start, spoken: true))
                             VStack(alignment: .leading, spacing: 14) {
                                 ForEach(slot.entries) { entry in
                                     row(entry, color)
-                                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                                                removal: .move(edge: .trailing).combined(with: .opacity)))
+                                        .transition(.blurReplace)
                                 }
                             }
                         }
@@ -103,12 +120,12 @@ struct TodayView: View {
                 }
             }
             .panel()
-            .clipShape(.rect(cornerRadius: 24))
-            .animation(.spring(duration: 0.45, bounce: 0.18), value: store.data.energy)
+            .animation(.smooth(duration: 0.45), value: store.data.energy)
         }
         .onAppear {
             motion.calm = calm
-            motion.stepped = { e in store.setEnergy(e); Feel.step(store.data) }
+            motion.stepped = { e in Feel.step(e, store.data) }
+            motion.changed = { e in store.setEnergy(e) }
             motion.set(store.data.energy)
         }
         .onChange(of: calm) { _, now in motion.calm = now }
@@ -128,7 +145,7 @@ struct TodayView: View {
             case "drag":
                 // Shows the quick-drag motion for the build check
                 try? await Task.sleep(for: .seconds(3))
-                motion.set(18)
+                motion.move(to: 18)
             default: break
             }
         }
@@ -145,19 +162,33 @@ struct TodayView: View {
                         Text(done ? "Done" : b.detail).font(.footnote).foregroundStyle(Ink.soft).lineLimit(2).multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 10)
-                    Minutes(value: b.minutes).font(.system(.body, weight: .semibold).width(.condensed))
+                    Minutes(value: b.minutes).font(.system(.body, weight: .semibold))
                         .foregroundStyle(done ? Ink.soft : color)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(Press())
+        case .school:
+            HStack(alignment: .firstTextBaseline) {
+                Text("School")
+                Spacer(minLength: 10)
+                Text("until \(Day.dial(School.ends))")
+            }
+            .foregroundStyle(Ink.soft).accessibilityElement(children: .combine)
+        case .event(let e):
+            HStack(alignment: .firstTextBaseline) {
+                Text(e.title).font(.body.weight(.semibold)).foregroundStyle(color)
+                Spacer(minLength: 10)
+                if let end = e.end { Text("until \(Day.dial(end))").foregroundStyle(Ink.soft) }
+            }
+            .accessibilityElement(children: .combine)
         case .todo(let t):
             Button { withAnimation { store.toggle(t) } } label: {
                 HStack(spacing: 10) {
                     Check(on: t.doneOn != nil, color: color)
                     Text(t.title).strikethrough(t.doneOn != nil).opacity(t.doneOn == nil ? 1 : 0.55).multilineTextAlignment(.leading)
                     Spacer(minLength: 10)
-                    Minutes(value: t.minutes).font(.system(.body).width(.condensed)).foregroundStyle(Ink.soft)
+                    Minutes(value: t.minutes).font(.system(.body)).foregroundStyle(Ink.soft)
                 }
                 .contentShape(Rectangle())
             }
@@ -175,13 +206,17 @@ struct TimerView: View {
     @State private var ends: Date?
     @State private var left = 0.0
     @State private var finished = false
+    @State private var leaving = false
     private var total: Double { Double(block.minutes * 60) }
     private let beat = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         VStack(alignment: .leading, spacing: 20) {
-            CloseButton { close() }
+            CloseButton {
+                // Time you already put in isn't thrown away without asking
+                if finished || total - left >= 30 { if ends != nil { startOrPause() }; leaving = true } else { close() }
+            }
             Spacer()
             Text(block.title).font(.title2.weight(.semibold))
             Text(block.detail).foregroundStyle(Ink.soft)
@@ -202,9 +237,14 @@ struct TimerView: View {
                 if ends == nil && total - left >= 30 { finishButtons }
             }
         }
-        .padding(24)
+        .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
         .onAppear { left = total }
+        .alert("Save your time?", isPresented: $leaving) {
+            Button("Save \(count(spent, "minute"))") { complete() }
+            Button("Don't save", role: .destructive) { close() }
+            Button("Go back", role: .cancel) {}
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onReceive(beat) { _ in
             guard let ends else { return }
@@ -234,8 +274,9 @@ struct TimerView: View {
         Feel.tap(store.data)
     }
     private func close() { Reminders.stopTimer(); dismiss() }
+    private var spent: Int { max(1, Int(((total - left) / 60).rounded())) }
     private func complete() {
-        let minutes = max(1, Int(((total - left) / 60).rounded()))
+        let minutes = spent
         store.finish(block.kind, minutes: minutes, xp: minutes * 2)
         close()
     }
@@ -259,26 +300,26 @@ struct OutsideView: View {
         }
     }
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 CloseButton { dismiss() }
                 Text(block.title).font(.display(48))
-                Text("Go for about \(block.minutes) minutes, then log it here.").foregroundStyle(Ink.soft)
+                Text("Go for about \(count(block.minutes, "minute")), then log it here.").foregroundStyle(Ink.soft)
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(tips.enumerated()), id: \.offset) { i, tip in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text("\(i + 1)").font(.system(.body, weight: .semibold).width(.condensed)).foregroundStyle(.tint)
+                            Text("\(i + 1)").font(.system(.body, weight: .semibold)).foregroundStyle(.tint)
                             Text(tip)
                         }
                     }
                 }.panel()
                 VStack(spacing: 14) {
-                    Stepper(value: $minutes, in: 1...180) { Text("\(minutes) minutes").contentTransition(.numericText(value: Double(minutes))) }
+                    Stepper(value: $minutes, in: 1...180) { Text(count(minutes, "minute")).contentTransition(.numericText(value: Double(minutes))) }
                     Hairline()
-                    TextField("Calories (optional)", text: $calories).keyboardType(.numberPad)
+                    TextField("Calories (optional)", text: $calories, prompt: Text("Calories (optional)").foregroundStyle(Ink.soft)).keyboardType(.numberPad)
                     if block.title != "Basketball" {
                         Hairline()
-                        TextField("Miles (optional)", text: $miles).keyboardType(.decimalPad)
+                        TextField("Miles (optional)", text: $miles, prompt: Text("Miles (optional)").foregroundStyle(Ink.soft)).keyboardType(.decimalPad)
                     }
                 }.panel()
                 BigButton("Save") {
@@ -288,9 +329,11 @@ struct OutsideView: View {
                     dismiss()
                 }
             }
-            .padding(24)
+            .padding(.horizontal, Card.side).padding(.vertical, 22)
         }
         .scrollDismissesKeyboard(.interactively)
+        .keyboardSafe()
+        .clockSafe()
         .background { Backdrop() }
         .onAppear { minutes = block.minutes }
     }
@@ -299,7 +342,8 @@ struct OutsideView: View {
 // MARK: - Workout
 
 struct WorkoutView: View {
-    var session: Session
+    /// Kept as it was at the start, so a new day or a new energy can't change it halfway
+    @State var session: Session
     var minutes: Int
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -312,35 +356,43 @@ struct WorkoutView: View {
     @State private var restLeft = 0.0
     @State private var over = false
     @State private var hurt = false
+    @State private var leaving = false
     @State private var began = Date()
     private let restTime = 60.0
     private let beat = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     private var step: Step { session.steps[at] }
+    private var done: Int { logs.values.reduce(0) { $0 + $1.count } }
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                CloseButton { dismiss() }
+                // Sets you already did aren't thrown away without asking
+                CloseButton { if logs.isEmpty { dismiss() } else { leaving = true } }
                 Spacer()
                 if !over { Button("Something hurts") { hurt = true }.foregroundStyle(.white).buttonStyle(.glass).controlSize(.large) }
             }
             if over { summary } else { training(color) }
         }
-        .padding(22)
+        .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
         .onAppear { load(); UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onReceive(beat) { _ in
             guard let restEnds else { return }
             restLeft = max(0, restEnds.timeIntervalSinceNow)
-            if restLeft == 0 { self.restEnds = nil; Feel.timerEnd(store.data) }
+            if restLeft == 0 { withAnimation { self.restEnds = nil }; Feel.timerEnd(store.data) }
         }
         .alert("Stop here for today", isPresented: $hurt) {
-            Button("End workout") { withAnimation { over = true } }
+            Button("End workout") { withAnimation { restEnds = nil; over = true } }
             Button("I'm fine, go back", role: .cancel) {}
         } message: {
             Text("Pain, dizziness or trouble breathing means stop. Tell a parent or coach, and get help right away if it's bad or doesn't go away.")
+        }
+        .alert("Save this workout?", isPresented: $leaving) {
+            Button("Save \(count(done, "set"))") { save(0) }
+            Button("Don't save", role: .destructive) { dismiss() }
+            Button("Go back", role: .cancel) {}
         }
     }
 
@@ -370,7 +422,7 @@ struct WorkoutView: View {
         } else {
             VStack(spacing: 12) {
                 Stepper(value: $reps, in: 0...100) {
-                    Text("\(reps) " + (step.exercise.seconds ? "seconds" : "reps")).font(.title3.weight(.semibold)).contentTransition(.numericText(value: Double(reps)))
+                    Text(count(reps, step.exercise.seconds ? "second" : "rep")).font(.title3.weight(.semibold)).contentTransition(.numericText(value: Double(reps)))
                 }
                 if step.exercise.weight > 0 {
                     Hairline()
@@ -387,12 +439,11 @@ struct WorkoutView: View {
     }
 
     @ViewBuilder private var summary: some View {
-        let count = logs.values.reduce(0) { $0 + $1.count }
         Spacer()
-        Text(count == 0 ? "Stopped" : "Done").font(.display(72, .medium))
-        Text(count == 1 ? "1 set logged." : "\(count) sets logged.").foregroundStyle(Ink.soft)
+        Text(done == 0 ? "Stopped" : "Done").font(.display(72, .medium))
+        Text(count(done, "set") + " logged.").foregroundStyle(Ink.soft)
         Spacer()
-        if count == 0 {
+        if done == 0 {
             BigButton("Close") { dismiss() }
         } else {
             Text("How did that feel?").font(.title3.weight(.medium))
@@ -427,7 +478,7 @@ struct WorkoutView: View {
         }
         store.data = d
         let spent = min(90, max(1, Int(Date().timeIntervalSince(began) / 60)))
-        store.finish(.workout, minutes: spent, xp: logs.values.reduce(0) { $0 + $1.count } * 6)
+        store.finish(.workout, minutes: spent, xp: done * 6)
         dismiss()
     }
 }

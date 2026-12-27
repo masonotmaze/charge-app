@@ -4,10 +4,42 @@ on:
   workflow_dispatch:
     inputs:
       try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
+      buttons: { description: Only press every button in the iPhone simulator and check the planning rules, type: boolean, default: false }
+      only: { description: "With buttons: just these tests, like Buttons/Buttons/testTabs, with spaces between", type: string, default: "" }
 permissions:
   contents: read
+  checks: write # for the small copies of the screenshots
 jobs:
+  buttons:
+    if: inputs.buttons
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install --quiet xcodegen && cd Tests && xcodegen
+      - name: Press the buttons
+        env: { ONLY: "${{ inputs.only }}" }
+        run: |
+          PICK=(); for t in $ONLY; do PICK+=("-only-testing:$t"); done
+          ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
+          set -o pipefail
+          xcodebuild test -project Tests/Charge.xcodeproj -scheme Charge -destination "id=$ID" "${PICK[@]}" -derivedDataPath build/tests CODE_SIGNING_ALLOWED=YES > build-test.log 2>&1 || FAILED=1
+          grep -E "^Test Case .*(passed|failed)" build-test.log | sed -E "s/^Test Case '-\[[A-Za-z]+\.([^]]+)\]' /\1 /" > results.txt || true
+          grep -E ': error: ' build-test.log | sort -u | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' >> results.txt || true
+          [ -s results.txt ] || tail -40 build-test.log > results.txt
+          cat results.txt; exit ${FAILED:-0}
+      - name: Results and pictures on the run's Buttons check
+        if: ${{ !cancelled() }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          CHECK=$(jq -n --rawfile r results.txt --arg s "$GITHUB_SHA" '{name:"Buttons",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"Buttons",summary:$r[0:60000]}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
+          for f in /tmp/charge-shots/*.png; do
+            sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
+            jq -n --rawfile r results.txt --arg n "$(basename "$f" .png)" --rawfile b <(base64 -i small.jpg | tr -d '\n') '{output:{title:"Buttons",summary:$r[0:60000],annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > note.json
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input note.json --jq .output.annotations_count || echo "$f was too big"
+          done
   ipa:
+    if: ${{ !inputs.buttons }}
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -15,6 +47,8 @@ jobs:
       - run: xcodebuild -version && bash build-ipa.sh
       - uses: actions/upload-artifact@v4
         with: { name: Charge-unsigned-ipa, path: build/Charge.ipa, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: Charge-with-Apple-Health-unsigned-ipa, path: build/Charge-health.ipa, if-no-files-found: error, retention-days: 7 }
       - name: Screenshots in the simulator
         if: inputs.try
         run: |
@@ -23,19 +57,38 @@ jobs:
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID"
           xcrun simctl install "$ID" build/sim/Charge.app
           mkdir -p build/shots
-          APP=com.masonotmaze.charge
-          shot() { name=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@"; sleep 6; xcrun simctl io "$ID" screenshot "build/shots/$name.png"; }
+          APP=com.bhoupjl.lxowshbsia
+          shot() { name=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@"; sleep 6; xcrun simctl spawn "$ID" launchctl list | grep -q $APP || { echo "::error::Charge crashed on $name"; exit 1; }; xcrun simctl io "$ID" screenshot "build/shots/$name.png"; }
           shot warmup -energy 72
           sleep 8
           shot today-100 -energy 100
           shot today-59 -energy 59
           shot today-15 -energy 15
-          shot todo -tab 1
-          shot week -tab 2 -energy 45
-          shot better -tab 3
-          shot progress -tab 4
-          for e in pushup squat curl row split bridge; do shot move-$e -open workout -exercise $e; done
+          shot week -tab 1 -energy 45
+          shot day -tab 1 -open day
+          shot calendar -tab 1 -open month
+          shot better -tab 2
+          shot progress -tab 3
+          shot health -tab 4
+          shot xp -tab 5
+          for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
+          shot new-event -tab 1 -open event
+          # Settings with the connections on, once with Apple Health in the app and once signed without it
+          said() { L=$(xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u); echo "::notice title=$1::$(echo "${L:-nothing logged}" | tr '\n' ';')"; }
+          shot health-trend -tab 4 -open trend; sleep 15
+          said "Health tab"
+          xcrun simctl privacy "$ID" grant calendar $APP
+          shot connected -open settings -connect YES
+          said "With HealthKit"
+          HEALTH=no bash build-ipa.sh sim
+          xcrun simctl uninstall "$ID" $APP; xcrun simctl install "$ID" build/sim/Charge.app
+          xcrun simctl privacy "$ID" grant calendar $APP
+          shot no-health -open settings -connect YES
+          said "Without HealthKit"
+          # The number and the battery while they move
+          xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES -energy 96 -open drag; sleep 2.5
+          for n in 1 2 3 4 5 6 7; do xcrun simctl io "$ID" screenshot build/shots/moving-$n.png; done
           xcrun simctl ui "$ID" content_size accessibility-large
           shot big-text -energy 59
           xcrun simctl ui "$ID" content_size large
@@ -49,3 +102,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.try && !cancelled()
         with: { name: screenshots, path: build/shots, retention-days: 7 }
+      - name: Small copies of the screenshots on the run's Screens check
+        if: inputs.try && !cancelled()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          CHECK=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=Screens -f head_sha="$GITHUB_SHA" -f status=completed -f conclusion=neutral -f 'output[title]=Screenshots' -f 'output[summary]=Small copies, as base64' --jq .id)
+          for f in build/shots/*.png; do
+            n=$(basename "$f" .png); case $n in move-*|warmup) continue;; esac
+            sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out build/small.jpg > /dev/null
+            jq -n --arg n "$n" --rawfile b <(base64 -i build/small.jpg | tr -d '\n') '{output:{title:"Screenshots",summary:"Small copies, as base64",annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > build/note.json
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input build/note.json --jq .output.annotations_count || echo "$n was too big"
+          done

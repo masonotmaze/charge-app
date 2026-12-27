@@ -21,9 +21,24 @@ enum Day {
         case 0: return "Today"
         case 1: return "Tomorrow"
         case -1: return "Yesterday"
-        default: return date(day).formatted(.dateTime.weekday(.wide))
+        // A weekday alone only says enough within a week
+        case -6...6: return weekdayName(day)
+        default: return short(day)
         }
     }
+    static func weekdayName(_ day: Int) -> String { date(day).formatted(.dateTime.weekday(.wide)) }
+    /// "45 min", "2 h", "1 h 20 min"
+    static func length(_ minutes: Int) -> String {
+        minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+    /// Minutes after midnight, as a moment on a day and back
+    static func moment(_ day: Int, _ minutes: Int) -> Date {
+        Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date(day)) ?? date(day)
+    }
+    static func minute(_ d: Date) -> Int { Calendar.current.component(.hour, from: d) * 60 + Calendar.current.component(.minute, from: d) }
+    static func clock(_ minutes: Int) -> String { moment(today, minutes).formatted(date: .omitted, time: .shortened) }
+    /// Just the numbers, for the narrow column in Today
+    static func dial(_ minutes: Int) -> String { String(format: "%d:%02d", (minutes / 60 + 11) % 12 + 1, minutes % 60) }
     static func short(_ day: Int) -> String { date(day).formatted(.dateTime.month(.abbreviated).day()) }
 }
 
@@ -38,8 +53,25 @@ struct Todo: Codable, Identifiable, Equatable {
     var homework = false
     var important = false
     var doneOn: Int? = nil
+    /// Minutes after midnight. Only a task with a set time has one.
+    var start: Int? = nil
+    var notes: String? = nil
+    /// The day it was put on by hand. A low battery doesn't push it off that day.
+    var pinned: Int? = nil
     /// Never pushed to another day by a low battery
-    func stays(on today: Int) -> Bool { important || (due.map { $0 <= today + 1 } ?? false) }
+    func stays(on today: Int) -> Bool { important || start != nil || pinned == today || (due.map { $0 <= today + 1 } ?? false) }
+}
+
+/// Something big on the calendar. No start time means all day.
+struct Event: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var title = ""
+    var day = Day.today
+    var start: Int? = nil
+    var end: Int? = nil
+    var notes: String? = nil
+    /// The calendar it came from, for events that belong to the iPhone's Calendar. Those are never saved or edited here.
+    var calendar: String? = nil
 }
 
 struct Habit: Codable, Identifiable, Equatable {
@@ -97,6 +129,11 @@ struct SavedData: Codable {
     var outside: [OutsideLog] = []
     var levels: [String: Int] = [:]
     var xp = 0
+    /// Optional, so data saved before this existed still opens
+    var xpByDay: [Int: Int]? = nil
+    var events: [Event]? = nil
+    /// School days marked as a late start
+    var lateDays: Set<Int>? = nil
     var restDays: Set<Int> = [1, 4]
     var maxWeight = 10
     var sound = true
@@ -118,6 +155,8 @@ struct Block: Identifiable, Equatable {
 }
 
 enum Plan {
+    /// From here up it's a full day: the home workout and a walk, on rest days too
+    static let fullDay = 95
     /// Minutes at 15%, 59% and 100%. Everything in between slides smoothly.
     private static func slide(_ e: Int, _ low: Double, _ mid: Double, _ high: Double) -> Int {
         let x = Double(min(100, max(15, e)))
@@ -126,13 +165,16 @@ enum Plan {
     }
     static func read(_ e: Int) -> Int { slide(e, 5, 20, 30) }
     static func study(_ e: Int) -> Int { slide(e, 5, 20, 35) }
-    static func workout(_ e: Int, rest: Bool = false) -> Int { rest ? min(8, slide(e, 3, 5, 8)) : slide(e, 5, 10, 35) }
+    static func workout(_ e: Int, rest: Bool = false) -> Int {
+        if rest, e >= fullDay { return 20 }
+        return rest ? min(8, slide(e, 3, 5, 8)) : slide(e, 5, 10, 35)
+    }
     static func outside(_ e: Int) -> Int { slide(e, 0, 10, 20) }
     /// Room left for to-dos on top of the blocks
     static func todoRoom(_ e: Int) -> Int { slide(e, 10, 45, 90) }
 
     static func outsideKind(energy: Int, day: Int, rest: Bool) -> String {
-        if rest || energy < 45 { return "Walk" }
+        if rest || energy < 45 || energy >= fullDay { return "Walk" }
         return day % 2 == 0 ? "Basketball" : "Run"
     }
 
@@ -151,8 +193,16 @@ enum Plan {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var data: SavedData { didSet { save() } }
+    @Published var data: SavedData {
+        didSet {
+            let gained = data.xp - oldValue.xp
+            if gained != 0 { data.xpByDay = (data.xpByDay ?? [:]).merging([today: gained], uniquingKeysWith: +) }
+            save()
+        }
+    }
     @Published var today = Day.today
+    /// From the iPhone's calendars, by day. Not part of the saved data.
+    @Published var phoneEvents: [Int: [Event]] = [:]
     let demo: Bool
     private let file: URL
 
@@ -196,8 +246,10 @@ final class Store: ObservableObject {
 
     func setEnergy(_ e: Int) {
         guard e != data.energy || data.energyByDay[today] == nil else { return }
-        data.energy = e
-        data.energyByDay[today] = e
+        var d = data
+        d.energy = e
+        d.energyByDay[today] = e
+        data = d
     }
 
     var isRestDay: Bool { data.restDays.contains(Day.weekday(today)) }
@@ -259,6 +311,16 @@ final class Store: ObservableObject {
             return where_[t.id] == day
         }
     }
+    func isLate(_ day: Int) -> Bool { data.lateDays?.contains(day) ?? false }
+    func schoolStarts(_ day: Int) -> Int { isLate(day) ? School.lateStart : School.starts }
+    func setLate(_ day: Int, _ on: Bool) {
+        var days = data.lateDays ?? []
+        if on { days.insert(day) } else { days.remove(day) }
+        data.lateDays = days
+    }
+    func events(on day: Int) -> [Event] {
+        ((data.events ?? []).filter { $0.day == day } + (phoneEvents[day] ?? [])).sorted { ($0.start ?? -1) < ($1.start ?? -1) }
+    }
     func wasMoved(_ t: Todo) -> Bool { t.doneOn == nil && t.day <= today && layout[t.id] != today }
 
     func toggle(_ t: Todo) {
@@ -269,7 +331,7 @@ final class Store: ObservableObject {
             d.xp += 10
         } else {
             d.todos[i].doneOn = nil
-            d.todos[i].day = today
+            d.todos[i].day = max(today, d.todos[i].day)
             d.xp = max(0, d.xp - 10)
         }
         data = d
@@ -277,16 +339,24 @@ final class Store: ObservableObject {
         Reminders.update(data)
     }
     func put(_ t: Todo) {
-        if let i = data.todos.firstIndex(where: { $0.id == t.id }) { data.todos[i] = t } else { data.todos.append(t) }
+        if let i = data.todos.firstIndex(where: { $0.id == t.id }) {
+            var new = t
+            if new.day != data.todos[i].day { new.pinned = new.day }
+            data.todos[i] = new
+        } else { data.todos.append(t) }
         Reminders.update(data)
     }
     func remove(_ t: Todo) { data.todos.removeAll { $0.id == t.id }; Reminders.update(data) }
     func move(_ id: UUID, to day: Int) {
         guard let i = data.todos.firstIndex(where: { $0.id == id }) else { return }
-        data.todos[i].day = day
+        var d = data
+        d.todos[i].day = day
+        d.todos[i].pinned = day
+        data = d
     }
+    /// Homework with a set time has its own place in the day, so the homework timer takes the next one.
     var nextHomework: Todo? {
-        data.todos.filter { $0.homework && $0.doneOn == nil }.min { ($0.due ?? .max) < ($1.due ?? .max) }
+        data.todos.filter { $0.homework && $0.doneOn == nil && $0.start == nil }.min { ($0.due ?? .max) < ($1.due ?? .max) }
     }
 
     /// The homework already covered by the homework timer isn't listed or counted a second time.
@@ -319,6 +389,70 @@ final class Store: ObservableObject {
     }
     func isDone(_ b: Block) -> Bool { data.finished[today]?.contains(b.id) ?? false }
 
+    // MARK: Times
+
+    /// A part of today's plan and when it happens. No start means it fits nowhere, so it's for whenever there's time.
+    struct Planned {
+        enum Part { case block(Block), todo(Todo) }
+        var part: Part
+        var home: Int
+        var start: Int?
+        var moved: Bool
+        var end = 0
+    }
+    /// The plan never runs later than this
+    static let evening = 22 * 60
+
+    /// Reading before school, moving after school, homework in the evening, and to-dos in what's left.
+    /// A part that an event overlaps moves to an hour after that event. If it would end after ten in the evening,
+    /// it goes in the latest gap before the event, or before ten, instead. School, events and tasks with a set time never move.
+    var plan: [Planned] {
+        var homes: [(home: Int, room: Int, parts: [Planned.Part])] = [(7 * 60 + 30, 30, []), (16 * 60, 60, []), (20 * 60, 120, [])]
+        for b in blocks {
+            let i = b.kind == .read ? 0 : b.kind == .study ? 2 : 1
+            homes[i].parts.append(.block(b)); homes[i].room -= b.minutes
+        }
+        for t in extras where t.start == nil {
+            let i = homes.firstIndex { t.minutes <= $0.room } ?? 2
+            homes[i].parts.append(.todo(t)); homes[i].room -= t.minutes
+        }
+
+        let school = School.on(today) == .school
+        let events = events(on: today).compactMap { e in e.start.map { $0..<max($0 + 1, e.end ?? $0 + 60) } }
+        var taken = extras.compactMap { t in t.start.map { $0..<$0 + max(1, t.minutes) } }
+        if school { taken.append(schoolStarts(today)..<School.ends) }
+
+        var list: [Planned] = []
+        for h in homes {
+            var next = h.home
+            for part in h.parts {
+                let long: Int
+                // Short parts still get room for their name in the day view
+                switch part { case .block(let b): long = max(26, b.minutes); case .todo(let t): long = max(1, t.minutes) }
+                var at = next, before: Int?
+                while true {
+                    let span = at..<at + long
+                    if let e = events.first(where: { $0.overlaps(span) }) {
+                        before = min(before ?? .max, e.lowerBound)
+                        at = e.upperBound + 60
+                    } else if let t = taken.first(where: { $0.overlaps(span) }) {
+                        at = t.upperBound
+                    } else { break }
+                }
+                var start: Int? = at
+                if at + long > Self.evening {
+                    let first = school ? School.ends : 7 * 60 + 30
+                    start = stride(from: min(before ?? Self.evening, Self.evening) - long, through: first, by: -5).first { s in !(events + taken).contains { $0.overlaps(s..<s + long) } }
+                }
+                let moved = start != next
+                if !moved { next += long }
+                if let start { taken.append(start..<start + long) }
+                list.append(Planned(part: part, home: h.home, start: start, moved: moved, end: (start ?? 0) + long))
+            }
+        }
+        return list
+    }
+
     func finish(_ kind: BlockKind, minutes: Int, xp: Int) {
         var d = data
         d.finished[today, default: []].insert(kind.rawValue)
@@ -341,11 +475,22 @@ final class Store: ObservableObject {
         while left >= size { left -= size; n += 1; size += 50 }
         return (n, left, size)
     }
+    /// All the XP it takes to reach a level
+    static func xpNeeded(for level: Int) -> Int { (level - 1) * 100 + 25 * (level - 1) * (level - 2) }
     var streak: Int {
         var d = today, n = 0
         if data.finished[d]?.isEmpty ?? true { d -= 1 }
         while !(data.finished[d]?.isEmpty ?? true) { n += 1; d -= 1 }
         return n
+    }
+    var bestStreak: Int {
+        var best = 0, run = 0, before = -1_000_000
+        for d in data.finished.filter({ !$0.value.isEmpty }).keys.sorted() {
+            run = d - 1 == before ? run + 1 : 1
+            before = d
+            best = max(best, run)
+        }
+        return best
     }
     var bestPushUps: Int {
         data.exercises.filter { $0.exercise == "pushup" }.map { $0.sets.reduce(0) { $0 + $1.reps } }.max() ?? 0
@@ -367,6 +512,7 @@ final class Store: ObservableObject {
             Todo(title: "Science vocab cards", minutes: 15, due: t + 3, homework: true),
             Todo(title: "Laundry", minutes: 15),
             Todo(title: "Pack gym bag", minutes: 5),
+            Todo(title: "Call grandma", minutes: 20, day: t + 1, start: 18 * 60),
             Todo(title: "History essay outline", minutes: 30, day: t + 2, due: t + 5, homework: true),
         ]
         for i in 1...12 {
@@ -375,6 +521,8 @@ final class Store: ObservableObject {
             if i < 9 { d.finished[t - i] = ["read", "workout"] }
         }
         d.xp = 640
+        d.xpByDay = [t: 45]
+        d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60, end: 18 * 60 + 30, notes: "Bring both shoes"), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
         d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),

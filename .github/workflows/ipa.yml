@@ -45,7 +45,7 @@ jobs:
           shot new-event -tab 1 -open event
           # Settings with the connections on, once with Apple Health in the app and once signed without it
           said() { L=$(xcrun simctl spawn "$ID" log show --last 30s --style compact --predicate "subsystem == '$APP'" | grep -oE '(health|calendar)[a-z]* ?[a-z]*:.*' | sort -u); echo "::notice title=$1::$(echo "${L:-nothing logged}" | tr '\n' ';')"; }
-          shot health-again -tab 4
+          shot health-trend -tab 4 -open trend
           said "Health tab"
           xcrun simctl privacy "$ID" grant calendar $APP
           shot connected -open settings -connect YES

@@ -18,6 +18,6 @@
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Charge shows your Apple and Google Calendar events in your day and week. It doesn't change them.</string>
-<key>NSHealthShareUsageDescription</key><string>Charge shows your rings, activity, heart, sleep and workouts in its Health tab. They stay on this iPhone.</string>
+<key>NSHealthShareUsageDescription</key><string>Charge shows your rings, movement, heart, breathing, hearing, sleep and workouts in its Health tab. They stay on this iPhone.</string>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>

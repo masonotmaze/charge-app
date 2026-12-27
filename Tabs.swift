@@ -129,59 +129,82 @@ struct TodoEditor: View {
 
 struct WeekView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.accessibilityReduceMotion) private var calm
     @State private var over: Int?
     @State private var editing: Todo?
     @State private var event: Event?
-    @State private var month: Picked?
-    @Namespace private var space
-    private struct Picked: Identifiable { var id: Int }
+    @State private var open: Int?
+    @State private var zoom = 0.0
+    /// Where each date is on the screen. Not observed, so scrolling redraws nothing.
+    private final class Places { var at: [Int: CGRect] = [:] }
+    @State private var places = Places()
+    @State private var from: CGRect?
 
     var body: some View {
-        Screen(title: "Week") {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(0..<7, id: \.self) { i in
-                    if i > 0 { Hairline() }
-                    dayRow(store.today + i)
+        ZStack {
+            Screen(title: nil) {
+                Text("Week").font(.display(38)).frame(maxWidth: .infinity).padding(.top, 8)
+                VStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { i in
+                        if i > 0 { Hairline() }
+                        dayRow(store.today + i)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .panel(30)
+                .padding(.horizontal, 6)
+                Text("Tap a day to zoom in. Hold a task to drag it to another day.")
+                    .font(.footnote).foregroundStyle(Ink.soft).multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
-            .panel()
-            .matchedTransitionSource(id: "month", in: space)
-            Text("Tap a day to open the calendar. Hold a task to drag it to another day.").font(.footnote).foregroundStyle(Ink.soft)
+            .scaleEffect(1 + 0.12 * zoom)
+            .opacity(1 - zoom)
+            .allowsHitTesting(open == nil)
+            .accessibilityHidden(open != nil)
+            if open != nil {
+                DayPage(picked: Binding(get: { open ?? store.today }, set: { open = $0 }), zoom: zoom, from: from,
+                        ready: { withAnimation(calm ? .linear(duration: 0.15) : .smooth(duration: 0.55)) { zoom = 1 } }, close: close)
+            }
         }
         .sheet(item: $editing) { TodoEditor(todo: $0) }
         .sheet(item: $event) { EventEditor(event: $0) }
-        .fullScreenCover(item: $month) { MonthView(picked: $0.id).navigationTransition(.zoom(sourceID: "month", in: space)) }
-        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { month = Picked(id: store.today + 2) } }
+        .task { if store.demo, UserDefaults.standard.string(forKey: "open") == "month" { show(store.today + 2) } }
     }
 
-    /// One page of a calendar: the date on the left, what's on it to the right
+    private func show(_ day: Int) {
+        guard open == nil else { return }
+        Feel.pick(store.data)
+        from = calm ? nil : places.at[day]
+        open = day
+    }
+    /// Flies back to the day that is picked now, or just fades if it isn't in this week
+    private func close() {
+        Feel.pick(store.data)
+        from = calm ? nil : open.flatMap { places.at[$0] }
+        withAnimation(calm ? .linear(duration: 0.15) : .smooth(duration: 0.5)) { zoom = 0 } completion: { if zoom == 0 { open = nil } }
+    }
+
+    /// One day, centered: its date, school, then what's on it
     private func dayRow(_ day: Int) -> some View {
-        let items = store.todos(on: day), events = store.events(on: day), now = day == store.today
+        let items = store.todos(on: day), events = store.events(on: day)
         let color = energyColor(Double(store.data.energy))
-        return HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(Day.date(day).formatted(.dateTime.day())).font(.display(34, .medium).monospacedDigit())
-                Text(Day.date(day).formatted(.dateTime.weekday(.abbreviated))).font(.footnote.weight(.medium))
-            }
-            .foregroundStyle(now ? color : .white)
-            .frame(width: 44, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Day.name(day) + ", " + Day.short(day))
-            VStack(alignment: .leading, spacing: 8) {
-                SchoolLine(day: day).font(.subheadline).padding(.top, 4)
-                ForEach(events) { e in EventRow(event: e, color: color) { event = e } }
-                ForEach(items) { t in
-                    TodoRow(todo: t) { editing = t }
-                        .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
-                }
+        return VStack(spacing: 10) {
+            DateBlock(day: day, scale: DateBlock.inWeek)
+                .foregroundStyle(day == store.today ? color : .white)
+                .opacity(open == day ? 0 : 1)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if open == nil { places.at[day] = $0 } }
+            SchoolLine(day: day, centered: true)
+            ForEach(events) { e in EventRow(event: e, color: color) { event = e } }
+            ForEach(items) { t in
+                TodoRow(todo: t) { editing = t }
+                    .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
             }
         }
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: 14).fill(color.opacity(over == day ? 0.28 : 0)).padding(.horizontal, -8) }
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity)
+        .background { RoundedRectangle(cornerRadius: 18).fill(color.opacity(over == day ? 0.28 : 0)).padding(.horizontal, -8) }
         .contentShape(Rectangle())
-        .onTapGesture { Feel.pick(store.data); month = Picked(id: day) }
-        .accessibilityAction(named: "Open calendar") { month = Picked(id: day) }
+        .onTapGesture { show(day) }
+        .accessibilityAction(named: "Open day") { show(day) }
         .animation(.spring(duration: 0.3), value: over)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }

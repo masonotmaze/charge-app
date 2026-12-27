@@ -1,11 +1,34 @@
 import SwiftUI
 
-// MARK: - The month, opened from Week
+// MARK: - One day, zoomed in from Week, with the month below it
 
-struct MonthView: View {
+/// The day's name over its number. Week shows it smaller, and it grows as it flies to the top.
+struct DateBlock: View {
+    var day: Int
+    /// Compared with its size on the day page
+    static let inWeek = 0.7
+    var scale = 1.0
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(Day.name(day)).font(.display(26 * scale, .medium))
+            Text(Day.date(day).formatted(.dateTime.day())).font(.display(76 * scale)).contentTransition(.numericText(value: Double(day)))
+        }
+        .lineLimit(1).fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Day.name(day) + ", " + Day.short(day))
+    }
+}
+
+struct DayPage: View {
     @EnvironmentObject private var store: Store
-    @Environment(\.dismiss) private var dismiss
-    @State var picked: Int
+    @Binding var picked: Int
+    /// 0 is the row in Week, 1 is this page
+    var zoom: Double
+    /// Where the date sits in Week, if that day is on it
+    var from: CGRect?
+    var ready: () -> Void
+    var close: () -> Void
+    @State private var home: CGRect?
     @State private var month = Date()
     @State private var forward = true
     @State private var editing: Event?
@@ -28,10 +51,11 @@ struct MonthView: View {
 
     var body: some View {
         let color = energyColor(Double(store.data.energy))
+        let shift = 1 - zoom
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(spacing: 20) {
                 HStack {
-                    CloseButton { dismiss() }
+                    CloseButton(action: close)
                     Spacer()
                     Button { editing = Event(day: picked) } label: {
                         Label("Big event", systemImage: "plus").font(.headline).padding(.horizontal, 16).frame(height: 44)
@@ -39,23 +63,46 @@ struct MonthView: View {
                     .buttonStyle(Press())
                     .glassEffect(.regular.interactive(), in: .capsule)
                 }
-                HStack {
-                    Text(month.formatted(.dateTime.month(.wide).year())).font(.display(32))
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .id(month).transition(.blurReplace)
-                    Spacer()
-                    arrow("chevron.left", "Previous month", -1)
-                    arrow("chevron.right", "Next month", 1)
+                .opacity(zoom)
+                // The date flies here from its place in the week
+                DateBlock(day: picked)
+                    .foregroundStyle(picked == store.today ? color : .white)
+                    .shadow(color: .black.opacity(0.3), radius: 6, y: 1)
+                    .scaleEffect(1 - shift * (1 - DateBlock.inWeek))
+                    .offset(x: flight.width * shift, y: flight.height * shift)
+                    .opacity(home == nil ? 0 : from == nil ? zoom : 1)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { now in
+                        let first = home == nil
+                        home = now
+                        if first { DispatchQueue.main.async(execute: ready) }
+                    }
+                    .zIndex(1)
+                VStack(spacing: 20) {
+                    dayPanel(color)
+                    HStack {
+                        Text(month.formatted(.dateTime.month(.wide).year())).font(.display(28))
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .id(month).transition(.blurReplace)
+                        Spacer()
+                        arrow("chevron.left", "Previous month", -1)
+                        arrow("chevron.right", "Next month", 1)
+                    }
+                    grid(color)
+                    comingUp(color)
                 }
-                grid(color)
-                dayPanel(color)
-                comingUp(color)
+                .scaleEffect(0.86 + 0.14 * zoom, anchor: .top)
+                .offset(y: flight.height * 0.5 * shift)
+                .opacity(zoom)
             }
-            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 28)
+            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 28)
         }
-        .background { Backdrop() }
         .onAppear { month = Day.date(picked) }
         .sheet(item: $editing) { EventEditor(event: $0) }
+    }
+    /// How far the date is from its place in the week
+    private var flight: CGSize {
+        guard let home, let from else { return .zero }
+        return CGSize(width: from.midX - home.midX, height: from.midY - home.midY)
     }
 
     private func arrow(_ icon: String, _ label: String, _ step: Int) -> some View {
@@ -90,8 +137,8 @@ struct MonthView: View {
                 }
             }
             .id(month)
-            .transition(.asymmetric(insertion: .offset(x: forward ? 40 : -40).combined(with: .blurReplace),
-                                    removal: .offset(x: forward ? -40 : 40).combined(with: .blurReplace)))
+            .transition(AnyTransition.asymmetric(insertion: AnyTransition.offset(x: forward ? 40 : -40).combined(with: .opacity),
+                                                 removal: AnyTransition.offset(x: forward ? -40 : 40).combined(with: .opacity)))
         }
         .panel()
         .gesture(DragGesture(minimumDistance: 30).onEnded { g in
@@ -126,7 +173,6 @@ struct MonthView: View {
     private func dayPanel(_ color: Color) -> some View {
         let events = store.events(on: picked), tasks = store.todos(on: picked)
         return VStack(alignment: .leading, spacing: 12) {
-            Heading(text: Day.date(picked).formatted(.dateTime.weekday(.wide).month(.wide).day()))
             SchoolLine(day: picked)
             ForEach(events) { e in
                 Hairline()
@@ -176,6 +222,7 @@ struct MonthView: View {
 /// School hours, or why there's no school
 struct SchoolLine: View {
     var day: Int
+    var centered = false
     var body: some View {
         switch School.on(day) {
         case .school: line("School", "\(Day.clock(School.starts)) to \(Day.clock(School.ends))")
@@ -185,7 +232,11 @@ struct SchoolLine: View {
         }
     }
     private func line(_ a: String, _ b: String) -> some View {
-        HStack(alignment: .firstTextBaseline) { Text(a); Spacer(minLength: 10); Text(b) }
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(a)
+            if !centered { Spacer(minLength: 10) }
+            if !(centered && b == "No school") { Text(b) }
+        }
             .foregroundStyle(Ink.soft).accessibilityElement(children: .combine)
     }
 }

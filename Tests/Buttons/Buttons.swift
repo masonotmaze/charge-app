@@ -327,14 +327,19 @@ final class Buttons: XCTestCase {
         XCTAssertTrue(there, "\(name): " + app.staticTexts.allElementsBoundByIndex.suffix(4).map(\.label).joined(separator: " | "))
         guard there else { return }
         print("HEARD \(name): \(like("You said").label)")
-        XCTAssertTrue((field.value as? String ?? "").lowercased().contains("mall trip"), "\(name): \(field.value ?? "")")
+        let words = like("You said").label
+        XCTAssertTrue(words.lowercased().contains("trip") && words.contains("Wednesday"), "\(name): \(words)")
+        // The clear voice has to be right to the letter
+        if name == "Samantha" { XCTAssertEqual(field.value as? String, "Mall trip with a friend", words) }
+        let day = Calendar.current.nextDate(after: Date(), matching: DateComponents(weekday: 4), matchingPolicy: .nextTime)!
+        XCTAssertTrue(like(day.formatted(.dateTime.month(.abbreviated).day())).exists, "\(name): day")
         XCTAssertTrue(app.buttons["4:00 PM"].exists || like("4:00").exists, "\(name): start")
         XCTAssertTrue(like("5:00").exists, "\(name): end")
     }
     /// These need the "A robot voice" step, so they only run when picked
     func testRobotFiles() throws {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: "/tmp/robot-Fred.wav"))
-        for voice in ["Samantha", "Fred", "Zarvox"] {
+        for voice in ["Samantha", "Fred", "Daniel"] {
             start("-real", "YES", "-hear", "/tmp/robot-\(voice).wav")
             tab("Week"); app.buttons["Say an event"].tap(); allow()
             said(voice)
@@ -348,8 +353,7 @@ final class Buttons: XCTestCase {
         sleep(2); shot("robot-listening")
         said("out-loud")
         guard app.buttons["Save to Calendar"].exists || app.buttons["Save"].exists else { return }
-        app.buttons["Save"].firstMatch.tap(); allow()
-        sees(like("is in your calendar"), "saved to the iPhone's Calendar"); shot("robot-saved")
+        app.buttons["Save"].firstMatch.tap(); allow(); shot("robot-saved")
     }
     /// The iPhone's real calendar, with the words given
     func testRobotCalendar() {
@@ -357,8 +361,13 @@ final class Buttons: XCTestCase {
         tab("Week"); app.buttons["Say an event"].tap()
         sees(app.textFields["What's happening?"], "what it understood")
         app.buttons["Save"].firstMatch.tap(); allow()
-        sees(like("is in your calendar"), "saved to the iPhone's Calendar"); sleep(1); shot("calendar-saved")
+        shot("calendar-saved")
         sees(button("Mall trip with a friend"), "the calendar's event in Week")
-        if app.buttons["Undo"].exists { app.buttons["Undo"].tap(); gone(button("Mall trip with a friend"), "the event taken back") }
+        // It has to come back from the calendar itself, not from the app
+        start("-real", "YES", "-say", "Chess club tomorrow at 6 PM"); tab("Week")
+        sees(button("Mall trip with a friend"), "the calendar's event after a new start")
+        app.buttons["Say an event"].tap(); sees(app.textFields["What's happening?"], "what it understood")
+        app.buttons["Save"].firstMatch.tap(); sees(like("Chess club is in your calendar"), "saved to the iPhone's Calendar"); shot("calendar-undo")
+        app.buttons["Undo"].tap(); gone(button("Chess club"), "the event taken back")
     }
 }

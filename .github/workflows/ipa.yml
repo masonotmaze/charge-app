@@ -22,8 +22,8 @@ jobs:
         if: contains(inputs.only, 'Robot')
         continue-on-error: true
         run: |
-          S="Schedule a mall trip with a friend from 4 to 5 PM on Monday"
-          for v in Fred Zarvox Samantha; do say -v $v -o /tmp/robot-$v.wav --data-format=LEI16@16000 "$S" || echo "no $v"; done
+          S="Schedule a mall trip with a friend from 4 to 5 PM on Wednesday"
+          for v in Fred Daniel Samantha; do say -v $v -o /tmp/robot-$v.wav --data-format=LEI16@16000 "$S" || echo "no $v"; done
           ls -l /tmp/robot-*
           brew install --quiet switchaudio-osx && brew install --quiet --cask blackhole-2ch && sudo killall coreaudiod; sleep 4
           for t in input output system; do SwitchAudioSource -t $t -s "BlackHole 2ch" || true; done

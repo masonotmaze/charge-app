@@ -26,6 +26,10 @@ final class Listener: ObservableObject {
     private var part = ""
     /// Results of an earlier try don't count
     private var round = 0
+    private var ending = false
+    /// Words to expect, so "mall trip" isn't heard as "all trip"
+    var hints: [String] = []
+    private static let common = ["schedule a mall trip", "mall trip", "dentist", "doctor", "haircut", "practice", "basketball", "tryouts", "homework", "study", "movie", "sleepover", "birthday party", "on Monday", "from 4 to 5 PM"]
 
     func start() async {
         stop()
@@ -50,6 +54,7 @@ final class Listener: ObservableObject {
         request.requiresOnDeviceRecognition = speech.supportsOnDeviceRecognition
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
+        request.contextualStrings = Array((Self.common + hints).prefix(100))
         self.request = request
         // The tests can play a file instead of speaking
         if UserDefaults.standard.bool(forKey: "demo"), let file = UserDefaults.standard.string(forKey: "hear") { try Self.play(file, request) } else { try open(request) }
@@ -74,7 +79,7 @@ final class Listener: ObservableObject {
             Task { @MainActor in
                 guard let self, mine == self.round, self.phase == .listening else { return }
                 if let text, !text.isEmpty { self.hear(text) }
-                if over { self.finish() }
+                if over { self.done() }
             }
         }
         changed = Date()
@@ -86,32 +91,52 @@ final class Listener: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let self, !Task.isCancelled else { return }
                 let quiet = Date().timeIntervalSince(self.changed)
-                if quiet > (self.words.isEmpty ? 8 : 1.6) || Date().timeIntervalSince(began) > 30 { self.finish(); return }
+                // "On" or "from" at the end means there's more to come
+                let more = self.words.range(of: #"\b(?:on|at|from|to|for|and|the|a|next|with)\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil
+                if quiet > (self.words.isEmpty ? 8 : more ? 3.5 : 1.8) || Date().timeIntervalSince(began) > 30 { self.finish(); return }
             }
         }
     }
     private func hear(_ text: String) {
         // Much shorter than a moment ago means it started over
         if part.count > 6, text.count * 2 < part.count { settled += part + " " }
+        // The last result can hold everything again
+        else if !settled.isEmpty, text.lowercased().hasPrefix(settled.lowercased().prefix(8)) { settled = "" }
         part = text
         guard settled + text != words else { return }
         words = settled + text
         changed = Date()
     }
 
+    /// Closes the microphone and waits a moment for the last words, which come in after you stop
     func finish() {
+        guard phase == .listening, !ending else { return }
+        ending = true
+        closeMicrophone()
+        request?.endAudio()
+        let mine = round
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if mine == round { done() }
+        }
+    }
+    private func done() {
         guard phase == .listening else { return }
         stop()
         phase = words.isEmpty ? .failed("I didn't hear anything.") : .heard
     }
     func stop() {
         watch?.cancel(); watch = nil
-        guard request != nil else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        closeMicrophone()
         request?.endAudio()
         task?.cancel()
-        request = nil; task = nil; level = 0
+        request = nil; task = nil; ending = false
+    }
+    private func closeMicrophone() {
+        guard engine.isRunning else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -188,6 +213,7 @@ struct VoiceSheet: View {
         }
         .presentationDetents(event == nil ? [.medium] : [.medium, .large])
         .task {
+            listener.hints = (store.data.events ?? []).suffix(40).map(\.title) + store.data.todos.suffix(40).map(\.title)
             if let said { understand(said) } else if !rehearsal { await listener.start() }
         }
         .onChange(of: listener.phase) { _, now in

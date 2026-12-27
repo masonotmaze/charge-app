@@ -3,7 +3,7 @@ import EventKit
 import HealthKit
 import os
 
-private let log = Logger(subsystem: "com.masonotmaze.charge", category: "connect")
+private let log = Logger(subsystem: "com.bhoupjl.lxowshbsia", category: "connect")
 
 // MARK: - Calendars on this iPhone (iCloud, Google and any other account added to it)
 

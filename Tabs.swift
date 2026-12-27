@@ -52,13 +52,13 @@ struct TodoEditor: View {
         NavigationStack {
             Form {
                 Group {
-                    TextField("What is it?", text: $todo.title)
+                    TextField("What is it?", text: $todo.title, prompt: Text("What is it?").foregroundStyle(Ink.soft))
                     DatePicker("Date", selection: Binding(get: { Day.date(todo.day) }, set: { todo.day = Day.index($0) }), displayedComponents: .date)
                     Toggle("Set a time", isOn: Binding(get: { todo.start != nil }, set: { todo.start = $0 ? 17 * 60 : nil }))
                     if let start = todo.start {
                         DatePicker("Time", selection: Binding(get: { Day.moment(todo.day, start) }, set: { todo.start = Day.minute($0) }), displayedComponents: .hourAndMinute)
                     }
-                    TextField("Notes", text: Binding(get: { todo.notes ?? "" }, set: { todo.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
+                    TextField("Notes", text: Binding(get: { todo.notes ?? "" }, set: { todo.notes = $0.isEmpty ? nil : $0 }), prompt: Text("Notes").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(2...6)
                     Toggle("Homework", isOn: $todo.homework)
                     Stepper("\(todo.minutes) minutes", value: $todo.minutes, in: 5...180, step: 5)
                     Toggle("Has a due date", isOn: Binding(get: { todo.due != nil }, set: { todo.due = $0 ? store.today + 1 : nil }))
@@ -390,8 +390,8 @@ struct GoalEditor: View {
         NavigationStack {
             Form {
                 Group {
-                    TextField("Goal, like finish a book", text: $goal.title)
-                    TextField("Counted in, like chapters", text: $goal.unit)
+                    TextField("Goal, like finish a book", text: $goal.title, prompt: Text("Goal, like finish a book").foregroundStyle(Ink.soft))
+                    TextField("Counted in, like chapters", text: $goal.unit, prompt: Text("Counted in, like chapters").foregroundStyle(Ink.soft))
                     Stepper("Target: \(goal.target)", value: $goal.target, in: 1...1000)
                     Stepper("Now: \(goal.now)", value: $goal.now, in: 0...1000)
                     if exists { Button("Delete", role: .destructive) { store.data.goals.removeAll { $0.id == goal.id }; dismiss() } }
@@ -527,6 +527,8 @@ struct ProgressTab: View {
                 }
                 .foregroundStyle(color)
                 .chartYScale(domain: 0...max(10, logs.map { $0.sets.reduce(0) { $0 + $1.reps } }.max() ?? 0))
+                // From edge to edge, also with only two workouts
+                .chartXScale(domain: 1...logs.count, range: .plotDimension(padding: 8))
                 .chartXAxis(.hidden)
                 .chartYAxis {
                     AxisMarks(values: .automatic(desiredCount: 3)) { _ in

@@ -5,6 +5,7 @@ on:
     inputs:
       try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
       buttons: { description: Only press every button in the iPhone simulator and check the planning rules, type: boolean, default: false }
+      only: { description: "With buttons: just these tests, like Buttons/Buttons/testTabs, with spaces between", type: string, default: "" }
 permissions:
   contents: read
   checks: write # for the small copies of the screenshots
@@ -17,12 +18,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install --quiet xcodegen && cd Tests && xcodegen
       - name: Press the buttons
+        env: { ONLY: "${{ inputs.only }}" }
         run: |
+          PICK=(); for t in $ONLY; do PICK+=("-only-testing:$t"); done
           ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
           set -o pipefail
-          xcodebuild test -project Tests/Charge.xcodeproj -scheme Charge -destination "id=$ID" -derivedDataPath build/tests CODE_SIGNING_ALLOWED=YES > build-test.log 2>&1 || FAILED=1
+          xcodebuild test -project Tests/Charge.xcodeproj -scheme Charge -destination "id=$ID" "${PICK[@]}" -derivedDataPath build/tests CODE_SIGNING_ALLOWED=YES > build-test.log 2>&1 || FAILED=1
           grep -E "^Test Case .*(passed|failed)" build-test.log | sed -E "s/^Test Case '-\[[A-Za-z]+\.([^]]+)\]' /\1 /" > results.txt || true
-          grep -E '\.swift:[0-9]+:([0-9]+:)? error' build-test.log | sort -u | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' >> results.txt || true
+          grep -E ': error: ' build-test.log | sort -u | sed -E 's#^.*/([A-Za-z]+\.swift)#\1#' >> results.txt || true
           [ -s results.txt ] || tail -40 build-test.log > results.txt
           cat results.txt; exit ${FAILED:-0}
       - name: Results and pictures on the run's Buttons check

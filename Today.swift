@@ -316,10 +316,10 @@ struct OutsideView: View {
                 VStack(spacing: 14) {
                     Stepper(value: $minutes, in: 1...180) { Text(count(minutes, "minute")).contentTransition(.numericText(value: Double(minutes))) }
                     Hairline()
-                    TextField("Calories (optional)", text: $calories).keyboardType(.numberPad)
+                    TextField("Calories (optional)", text: $calories, prompt: Text("Calories (optional)").foregroundStyle(Ink.soft)).keyboardType(.numberPad)
                     if block.title != "Basketball" {
                         Hairline()
-                        TextField("Miles (optional)", text: $miles).keyboardType(.decimalPad)
+                        TextField("Miles (optional)", text: $miles, prompt: Text("Miles (optional)").foregroundStyle(Ink.soft)).keyboardType(.decimalPad)
                     }
                 }.panel()
                 BigButton("Save") {
@@ -333,6 +333,7 @@ struct OutsideView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .keyboardSafe()
+        .clockSafe()
         .background { Backdrop() }
         .onAppear { minutes = block.minutes }
     }

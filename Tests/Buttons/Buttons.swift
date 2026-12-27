@@ -137,7 +137,7 @@ final class Buttons: XCTestCase {
         start("-energy", "100")
         let walk = button("Walk"); reach(walk); walk.tap()
         sees(like("then log it here"), "walk page"); shot("outside")
-        app.steppers.firstMatch.buttons.element(boundBy: 1).tap(); sees(text("21 minutes"), "21 minutes")
+        app.steppers.firstMatch.buttons.element(boundBy: 1).tap(); sees(like("21 minutes"), "21 minutes")
         app.textFields.element(boundBy: 0).tap(); app.typeText("120"); sleep(1); shot("outside-typing")
         app.buttons["Done"].firstMatch.tap()
         reach(app.buttons["Save"]); app.buttons["Save"].tap()
@@ -180,7 +180,10 @@ final class Buttons: XCTestCase {
         app.buttons["Save"].tap()
         sees(button("Concert"), "the new event"); sleep(1); shot("week-event")
         tab("Today"); let there = like("Concert"); reach(there); sees(there, "event in Today"); shot("today-event")
+    }
 
+    func testTaskCancel() {
+        start()
         tab("Week"); app.buttons["Add"].tap(); app.buttons["Add task"].tap()
         sees(app.navigationBars["New task"], "New task"); app.buttons["Cancel"].tap()
     }

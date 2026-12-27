@@ -135,6 +135,7 @@ struct MonthPage: View {
             grid(color)
             comingUp(color)
         }
+        .clockSafe()
         .background { Backdrop() }
     }
     private func open(_ day: Int) {
@@ -311,7 +312,7 @@ struct EventEditor: View {
         NavigationStack {
             Form {
                 Group {
-                    TextField("What's happening?", text: $event.title)
+                    TextField("What's happening?", text: $event.title, prompt: Text("What's happening?").foregroundStyle(Ink.soft))
                     DatePicker("Date", selection: Binding(get: { Day.date(event.day) }, set: { event.day = Day.index($0) }), displayedComponents: .date)
                     Toggle("All day", isOn: Binding(get: { event.start == nil }, set: { event.start = $0 ? nil : 17 * 60; event.end = $0 ? nil : 18 * 60 }))
                     if let start = event.start {
@@ -323,7 +324,7 @@ struct EventEditor: View {
                         DatePicker("Ends", selection: Binding(get: { Day.moment(event.day, event.end ?? min(24 * 60 - 1, start + 60)) }, set: { event.end = max(start + 5, Day.minute($0)) }),
                                    in: Day.moment(event.day, start)..., displayedComponents: .hourAndMinute)
                     }
-                    TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(2...6)
+                    TextField("Notes", text: Binding(get: { event.notes ?? "" }, set: { event.notes = $0.isEmpty ? nil : $0 }), prompt: Text("Notes").foregroundStyle(Ink.soft), axis: .vertical).lineLimit(2...6)
                     if exists {
                         Button("Delete", role: .destructive) { withAnimation { store.data.events?.removeAll { $0.id == event.id } }; dismiss() }
                     }

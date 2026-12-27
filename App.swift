@@ -53,6 +53,7 @@ struct Root: View {
                 }
             }
         }
+        .clockSafe()
         .animation(.smooth(duration: 0.25), value: tab)
         // A bar, not an inset: what scrolls behind the tabs fades out instead of showing through below them
         .safeAreaBar(edge: .bottom, spacing: 0) {
@@ -189,6 +190,24 @@ extension View {
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.never)
             .keyboardSafe()
+    }
+    /// What scrolls up fades into the landscape before it reaches the clock and the battery of the iPhone
+    func clockSafe() -> some View {
+        overlay {
+            GeometryReader { g in
+                let top = g.safeAreaInsets.top
+                Color.clear.overlay { Backdrop() }
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: top + 6)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
+        }
     }
     /// Lifts the page above the keyboard and puts a Done button on top of it, also for number pads
     func keyboardSafe() -> some View { modifier(KeyboardSafe()) }

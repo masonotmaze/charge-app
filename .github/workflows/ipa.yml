@@ -24,7 +24,7 @@ jobs:
           xcrun simctl install "$ID" build/sim/Charge.app
           mkdir -p build/shots
           APP=com.masonotmaze.charge
-          shot() { name=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@"; sleep 6; xcrun simctl io "$ID" screenshot "build/shots/$name.png"; }
+          shot() { name=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@"; sleep 6; xcrun simctl spawn "$ID" launchctl list | grep -q $APP || { echo "::error::Charge crashed on $name"; exit 1; }; xcrun simctl io "$ID" screenshot "build/shots/$name.png"; }
           shot warmup -energy 72
           sleep 8
           shot today-100 -energy 100

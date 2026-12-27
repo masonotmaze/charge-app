@@ -8,8 +8,8 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleShortVersionString</key><string>1.2</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.3</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>MinimumOSVersion</key><string>26.0</string>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
@@ -18,6 +18,6 @@
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Charge shows your Apple and Google Calendar events in your day and week. It doesn't change them.</string>
-<key>NSHealthShareUsageDescription</key><string>Charge shows your steps, active calories, sleep and workouts next to your progress.</string>
+<key>NSHealthShareUsageDescription</key><string>Charge shows your rings, activity, heart, sleep and workouts in its Health tab. They stay on this iPhone.</string>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>

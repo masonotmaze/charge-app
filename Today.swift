@@ -86,6 +86,7 @@ struct TodayView: View {
                         Hairline()
                         HStack(alignment: .top, spacing: 14) {
                             Text(time(slot.start)).font(.system(.title3, weight: .semibold).monospacedDigit())
+                                .lineLimit(1).minimumScaleFactor(0.5)
                                 .frame(width: 52, alignment: .leading)
                                 .accessibilityLabel(time(slot.start, spoken: true))
                             VStack(alignment: .leading, spacing: 14) {

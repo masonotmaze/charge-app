@@ -352,6 +352,3 @@ struct SettingsView: View {
         }
     }
 }
-
-// Stands in until the real one is merged
-struct HealthTab: View { var active: Bool; var body: some View { Screen(title: "Health") { HealthPanel() } } }

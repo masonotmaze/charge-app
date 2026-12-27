@@ -98,11 +98,12 @@ final class EnergyMotion: ObservableObject {
         if calm {
             speed = 0; shown = goal
         } else {
-            // About a second to settle, without overshooting
-            let pace = 4.5
-            speed += ((goal - shown) * pace * pace - speed * 2 * pace) * dt
-            var next = min(100, max(15, shown + speed * dt))
-            if abs(goal - next) < 0.02, abs(speed) < 0.4 { next = goal; speed = 0 }
+            // A third of a second to settle, without overshooting. Under a dragging finger it's faster still, so it keeps up.
+            let pace = caught ? 45.0 : 18.0
+            let off = shown - goal, push = (speed + pace * off) * dt, fade = exp(-pace * dt)
+            speed = (speed - pace * push) * fade
+            var next = min(100, max(15, goal + (off + push) * fade))
+            if abs(goal - next) < 0.12, abs(speed) < 4 { next = goal; speed = 0 }
             shown = next
         }
 
@@ -131,7 +132,8 @@ struct RollingNumber: View {
     var size: CGFloat
 
     var body: some View {
-        let value = motion.shown, speed = abs(motion.speed)
+        // Slow steps stay sharp, so the blur is gone as soon as the digits are readable
+        let value = motion.shown, speed = max(0, abs(motion.speed) - 25)
         let cell = size * 0.6, height = size * 0.74
         // The third digit opens up its place between 99 and 100
         let third = min(1, max(0, value - 99))
@@ -150,7 +152,7 @@ struct RollingNumber: View {
                 }
             }
             .frame(width: cell * 3 + spare * 2, height: height + spare * 2)
-            .blur(radius: min(5, speed * 0.09))
+            .blur(radius: min(4, speed * 0.03))
             .padding(-spare)
             .frame(width: cell * (2 + third), height: height, alignment: .leading)
             Text("%").font(.display(44, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
@@ -169,7 +171,7 @@ struct RollingNumber: View {
         // The tens only move while the ones go from 9 to 0
         let part = place == 0 ? value - Double(whole) : max(0, ones - 9)
         let turn = part * part * (3 - 2 * part)
-        let smear = min(size * 0.3, speed * (place == 0 ? 0.9 : 0.22))
+        let smear = min(size * 0.3, speed * (place == 0 ? 0.35 : 0.08))
         let copies = smear < 0.5 ? 1 : 11
         let old = context.resolve(digit(now)), new = context.resolve(digit((now + 1) % 10))
         let drift = size * 0.16

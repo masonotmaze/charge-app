@@ -95,7 +95,8 @@ struct ThemeArt: View {
     var body: some View {
         Color.black
             .overlay { Image((Theme(rawValue: theme) ?? .mountains).rawValue).resizable().scaledToFill() }
-            .overlay { LinearGradient(colors: [Ink.dark.opacity(0.45), Ink.dark.opacity(0.8)], startPoint: .top, endPoint: .bottom) }
+            // The bright pictures need more of it
+            .overlay { LinearGradient(colors: [Ink.dark.opacity(theme == "mall" ? 0.68 : theme == "beach" || theme == "home" ? 0.54 : 0.45), Ink.dark.opacity(0.82)], startPoint: .top, endPoint: .bottom) }
             .clipped()
             .accessibilityHidden(true)
     }

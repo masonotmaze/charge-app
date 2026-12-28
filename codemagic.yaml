@@ -1,0 +1,47 @@
+# Builds and tests Charge on Codemagic's Macs. Nothing here starts by itself: press "Start new build" and pick one.
+workflows:
+  ipa:
+    name: Charge app files
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      xcode: 26.6
+    scripts:
+      - name: Build both app files
+        script: bash build-ipa.sh
+    artifacts:
+      - build/Charge.ipa
+      - build/Charge-health.ipa
+  buttons:
+    name: Charge tests
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    inputs:
+      only:
+        description: "Just these tests, like Buttons/Buttons/testBetter, with spaces between. Type all for every test."
+        type: string
+        default: Buttons/Buttons/testBetter Buttons/Buttons/testFirstTap
+    environment:
+      xcode: 26.6
+      vars:
+        ONLY: ${{ inputs.only }}
+    scripts:
+      - name: Make the test project
+        script: brew install --quiet xcodegen && cd Tests && xcodegen
+      - name: Press the buttons
+        script: |
+          #!/bin/bash
+          set -o pipefail
+          PICK=(); if [ "$ONLY" != all ]; then for t in $ONLY; do PICK+=("-only-testing:$t"); done; fi
+          ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
+          FAILED=0
+          xcodebuild test -project Tests/Charge.xcodeproj -scheme Charge -destination "id=$ID" ${PICK[@]+"${PICK[@]}"} -derivedDataPath build/tests CODE_SIGNING_ALLOWED=YES > build-test.log 2>&1 || FAILED=1
+          grep -E "^Test Case .*(passed|failed)|: error: " build-test.log | sort -u > results.txt || true
+          [ -s results.txt ] || tail -40 build-test.log > results.txt
+          cat results.txt
+          mkdir -p charge-shots; cp /tmp/charge-shots/*.png charge-shots/ 2>/dev/null || true
+          exit $FAILED
+    artifacts:
+      - results.txt
+      - build-test.log
+      - charge-shots/*.png

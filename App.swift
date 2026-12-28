@@ -17,7 +17,7 @@ struct ChargeApp: App {
                 .preferredColorScheme(.dark)
                 .fontDesign(.rounded)
                 .onChange(of: phase) { _, now in
-                    if now == .active { store.rollOver(); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
+                    if now == .active { store.rollOver(); store.share(); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
                 }
                 .onReceive(calendar.$events) { store.phoneEvents = $0 }
                 .task {
@@ -335,6 +335,7 @@ struct SettingsView: View {
                         PhotosPicker("Use my own photo", selection: $photo, matching: .images)
                         if badPhoto { Text("That photo didn't open. Try another one.").font(.footnote).foregroundStyle(Ink.soft) }
                     }
+                    WidgetSection()
                     Section {
                         ForEach(1...7, id: \.self) { d in
                             Toggle(Calendar.current.weekdaySymbols[d - 1], isOn: Binding(

@@ -381,4 +381,29 @@ final class Buttons: XCTestCase {
         app.buttons["Save"].firstMatch.tap(); sees(like("Chess club is in your calendar"), "saved to the iPhone's Calendar"); shot("calendar-undo")
         app.buttons["Undo"].tap(); gone(button("Chess club"), "the event taken back")
     }
+
+    /// Puts Charge on the Home Screen the way a person does. Takes a picture at every step, since iOS names its buttons differently every year.
+    func testWidgetOnHomeScreen() {
+        start("-energy", "59"); sleep(2)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home); sleep(2)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.5); sleep(1)
+        shot("widget-1-hold")
+        if board.buttons["Edit"].firstMatch.waitForExistence(timeout: 4) { board.buttons["Edit"].firstMatch.tap(); sleep(1) }
+        let add = board.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'widget'")).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 4), "No Add Widget button"); if add.exists { add.tap() }
+        sleep(2)
+        let search = board.searchFields.firstMatch
+        if search.waitForExistence(timeout: 4) { search.tap(); search.typeText("Charge"); sleep(2) }
+        shot("widget-2-search")
+        let ours = board.cells.matching(NSPredicate(format: "label CONTAINS 'Charge'")).firstMatch
+        let found = ours.waitForExistence(timeout: 4) ? ours : board.staticTexts["Charge"].firstMatch
+        XCTAssertTrue(found.exists, "Charge has no widgets in the gallery"); if found.exists { found.tap() }
+        sleep(2); shot("widget-3-small")
+        board.swipeLeft(); sleep(2); shot("widget-4-medium")
+        let put = board.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widget'")).firstMatch
+        if put.exists { put.tap(); sleep(2) }
+        XCUIDevice.shared.press(.home); sleep(3)
+        shot("widget-5-home")
+    }
 }

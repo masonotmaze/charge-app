@@ -149,6 +149,8 @@ struct SavedData: Codable {
     var haptics = true
     var reminders = false
     var background = "denali"
+    /// The picture behind the Home Screen widgets
+    var widgetTheme: String? = nil
 }
 
 // MARK: - The plan for one day
@@ -223,7 +225,9 @@ final class Store: ObservableObject {
     }
     @Published var today = Day.today
     /// From the iPhone's calendars, by day. Not part of the saved data.
-    @Published var phoneEvents: [Int: [Event]] = [:]
+    @Published var phoneEvents: [Int: [Event]] = [:] { didSet { if phoneEvents != oldValue { share() } } }
+    /// What the widgets were last given
+    var shared: Glance?
     @Published var notice: Notice?
     /// A level that was just reached and not celebrated yet
     @Published var leveled: Int?
@@ -262,6 +266,7 @@ final class Store: ObservableObject {
     }
     func saveNow() {
         pending?.cancel()
+        share()
         guard !demo, let raw = try? JSONEncoder().encode(data) else { return }
         try? raw.write(to: file, options: .atomic)
         Reminders.update(data)

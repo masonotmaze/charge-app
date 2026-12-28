@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Charge
 
 /// The planning rules, without the screen
@@ -170,5 +171,52 @@ final class Rules: XCTestCase {
         XCTAssertEqual(Reader("essay due tomorrow").todo.due, t + 1)
         XCTAssertEqual(Reader("run tomorrow for 20 minutes").todo.minutes, 20)
         XCTAssertEqual(Reader("game tomorrow at 6 pm").event.end, 19 * 60)
+    }
+
+    func testGlance() throws {
+        let s = store(59) { d in
+            d.events = [Event(title: "Tryouts", start: 17 * 60, end: 18 * 60 + 30), Event(title: "Trip")]
+            d.todos = [Todo(title: "Call", minutes: 10, start: 19 * 60), Todo(title: "Laundry")]
+        }
+        XCTAssertEqual(s.glance.done, 0)
+        XCTAssertEqual(s.glance.total, s.blocks.count + 2)
+        XCTAssertTrue(s.glance.items.contains { $0.title == "Tryouts" && $0.when == "5:00" && $0.side == "until 6:30" })
+        XCTAssertEqual(s.glance.items.last?.when, "All day")
+        s.toggle(s.data.todos[0]); s.finish(.read, minutes: 5, xp: 10)
+        XCTAssertEqual(s.glance.done, 2)
+        XCTAssertFalse(s.glance.items.contains { $0.title == "Call" || $0.title == "Read" }, "Done things are still next")
+        let starts = s.glance.items.compactMap(\.start)
+        XCTAssertEqual(starts, starts.sorted())
+        XCTAssertEqual(try JSONDecoder().decode(Glance.self, from: JSONEncoder().encode(s.glance)), s.glance)
+        s.glance.save()
+        XCTAssertEqual(Glance.load(), s.glance)
+        XCTAssertFalse(s.glance.isToday(Day.date(t + 1)), "Yesterday's day shows in the morning")
+    }
+
+    /// Pictures of every widget and theme, in /tmp/charge-shots
+    func testWidgetPictures() throws {
+        var g = Glance.example
+        g.items[0].start = 16 * 60; g.items[0].end = 16 * 60 + 26
+        let now = Day.moment(t, 15 * 60 + 35)
+        func home(_ theme: Theme, _ g: Glance?) -> some View {
+            HStack(spacing: 20) {
+                MediumGlance(glance: g, now: now).padding(16).frame(width: 338, height: 158).background { ThemeArt(theme: theme.rawValue) }.clipShape(.rect(cornerRadius: 24))
+                SmallGlance(glance: g, now: now).padding(16).frame(width: 158, height: 158).background { ThemeArt(theme: theme.rawValue) }.clipShape(.rect(cornerRadius: 24))
+            }
+        }
+        var old = g, done = g
+        old.day = Day.date(t - 1)
+        done.items = []; done.done = 4; done.energy = 90
+        let all = VStack(spacing: 20) {
+            ForEach(Theme.allCases, id: \.self) { home($0, g) }
+            home(.mountains, old); home(.winter, done); home(.beach, nil)
+            HStack(spacing: 20) { ForEach(Array([g, old, nil].enumerated()), id: \.offset) { LockGlance(glance: $1, now: now).frame(width: 160, height: 72) } }
+        }
+        .padding(20).background(Color(white: 0.25)).environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: all)
+        renderer.scale = 2
+        let png = try XCTUnwrap(renderer.uiImage?.pngData())
+        try FileManager.default.createDirectory(atPath: "/tmp/charge-shots", withIntermediateDirectories: true)
+        try png.write(to: URL(fileURLWithPath: "/tmp/charge-shots/widgets.png"))
     }
 }

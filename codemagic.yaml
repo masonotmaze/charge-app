@@ -12,6 +12,7 @@ workflows:
     artifacts:
       - build/Charge.ipa
       - build/Charge-health.ipa
+      - build/Charge-widgets.ipa
   buttons:
     name: Charge tests
     instance_type: mac_mini_m2
@@ -40,6 +41,10 @@ workflows:
           [ -s results.txt ] || tail -40 build-test.log > results.txt
           cat results.txt
           mkdir -p charge-shots; cp /tmp/charge-shots/*.png charge-shots/ 2>/dev/null || true
+          # The real build script packs the widgets by itself, so check that iOS takes that copy too
+          if [[ "$ONLY" == *Widget* ]]; then
+            { bash build-ipa.sh sim && { xcrun simctl boot "$ID" 2>/dev/null || true; } && xcrun simctl install "$ID" build/sim/Charge.app && sleep 5 && xcrun simctl spawn "$ID" pluginkit -m | grep lxowshbsia; } 2>&1 | tail -20 | tee -a results.txt || FAILED=1
+          fi
           exit $FAILED
     artifacts:
       - results.txt

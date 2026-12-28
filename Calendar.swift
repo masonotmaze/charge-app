@@ -56,6 +56,7 @@ struct DayPage: View {
                     }
                     .zIndex(1)
                 VStack(spacing: 20) {
+                    MoveBack(day: picked)
                     anyTime
                     HoursView(day: picked, color: color, editTask: editTask, editEvent: editEvent)
                 }
@@ -232,6 +233,25 @@ struct MonthPage: View {
                 }
             }
             .panel()
+        }
+    }
+}
+
+/// Everything on a day that isn't done goes half an hour later
+struct MoveBack: View {
+    @EnvironmentObject private var store: Store
+    var day: Int
+    var body: some View {
+        if store.canMoveBack(day) {
+            Button {
+                withAnimation(.smooth(duration: 0.45)) { store.moveBack(day) }
+                Feel.tap(store.data)
+            } label: {
+                Text("Move back 30 min").font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44).contentShape(Capsule())
+            }
+            .buttonStyle(Press())
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityHint("Moves what isn't done on \(Day.name(day)) 30 minutes later. School and events stay.")
         }
     }
 }

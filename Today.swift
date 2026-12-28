@@ -83,7 +83,11 @@ struct TodayView: View {
                 .padding(.top, 4)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    RollingNumber(motion: motion, size: 132)
+                    HStack(alignment: .bottom, spacing: 0) {
+                        RollingNumber(motion: motion, size: 120)
+                        Spacer(minLength: 6)
+                        MovingMascot(motion: motion)
+                    }
                     ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
                         .animation(.smooth(duration: 0.35), value: line)
                 }
@@ -409,7 +413,7 @@ struct TimerView: View {
     }
 }
 
-// MARK: - Run, walk or basketball
+// MARK: - Run or walk
 
 struct OutsideView: View {
     var block: Block
@@ -421,7 +425,6 @@ struct OutsideView: View {
 
     private var tips: [String] {
         switch block.title {
-        case "Basketball": return ["Dribble low, switching hands", "Layups from both sides", "Free throws and close shots", "Finish with your weak hand"]
         case "Run": return ["Walk the first two minutes", "Run slow enough to talk", "Walk breaks are fine", "Walk the last two minutes"]
         default: return ["Easy pace", "Leave the phone in your pocket"]
         }
@@ -444,10 +447,8 @@ struct OutsideView: View {
                     Stepper(value: $minutes, in: 1...180) { Text(count(minutes, "minute")).contentTransition(.numericText(value: Double(minutes))) }
                     Hairline()
                     TextField("Calories (optional)", text: $calories, prompt: Text("Calories (optional)").foregroundStyle(Ink.soft)).keyboardType(.numberPad)
-                    if block.title != "Basketball" {
-                        Hairline()
-                        TextField("Miles (optional)", text: $miles, prompt: Text("Miles (optional)").foregroundStyle(Ink.soft)).keyboardType(.decimalPad)
-                    }
+                    Hairline()
+                    TextField("Miles (optional)", text: $miles, prompt: Text("Miles (optional)").foregroundStyle(Ink.soft)).keyboardType(.decimalPad)
                 }.panel()
                 BigButton("Save") {
                     store.data.outside.append(OutsideLog(day: store.today, kind: block.title, minutes: minutes, calories: Int(calories),

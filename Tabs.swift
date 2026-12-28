@@ -217,6 +217,7 @@ struct WeekView: View {
                 .opacity(open == day ? 0 : 1)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if open == nil { places.at[day] = $0 } }
             SchoolLine(day: day, centered: true)
+            if day == store.today { MoveBack(day: day) }
             ForEach(events) { e in EventRow(event: e, color: color) { event = e } }
             ForEach(items) { t in
                 TodoRow(todo: t) { editing = t }
@@ -543,7 +544,7 @@ struct ProgressTab: View {
 
             pushUps
             VStack(alignment: .leading, spacing: 12) {
-                Heading(text: "Runs, walks and basketball")
+                Heading(text: "Runs and walks")
                 if store.data.outside.isEmpty { Text("Nothing logged yet.").foregroundStyle(Ink.soft) }
                 ForEach(store.data.outside.suffix(8).reversed()) { o in
                     Hairline()

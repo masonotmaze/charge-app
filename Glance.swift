@@ -36,7 +36,7 @@ struct Glance: Codable, Equatable {
     /// For the widget gallery, before there is a day to show
     static let example = Glance(day: Calendar.current.startOfDay(for: Date()), energy: 59, done: 1, total: 4, length: "1 h 20 min", items: [
         Item(title: "Workout", when: "4:00", start: nil, end: 0, side: "10 min"),
-        Item(title: "Basketball", when: "5:00", start: nil, end: 0, side: "until 6:30"),
+        Item(title: "Dentist", when: "5:00", start: nil, end: 0, side: "until 5:45"),
         Item(title: "Homework", when: "8:00", start: nil, end: 0, side: "20 min"),
     ], theme: Theme.mountains.rawValue)
 }
@@ -101,6 +101,58 @@ struct ThemeArt: View {
     }
 }
 
+/// Charge's mascot: a mountain that fills up like the battery. Its eyes open as it does.
+struct Mascot: View {
+    var energy: Double
+
+    private static func shape(_ points: [(Double, Double)]) -> Path {
+        var p = Path()
+        p.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+        p.closeSubpath()
+        return p
+    }
+    private static let outline = shape([(40, 340), (128, 196), (150, 208), (214, 72), (262, 150), (280, 142), (364, 340)])
+    private static let shade = shape([(214, 72), (262, 150), (280, 142), (364, 340), (222, 340), (204, 270), (226, 210), (200, 150)])
+    private static let line = Color(red: 0.957, green: 0.945, blue: 0.894)
+
+    private var eyes: Path {
+        let wide: Double, high: Double
+        switch energy {
+        case ..<30: (wide, high) = (26, 7)
+        case ..<59: (wide, high) = (13, 14 + (energy - 30) / 29 * 10)
+        default: (wide, high) = (13.5, 24 + (energy - 59) / 41 * 14)
+        }
+        let middle = energy < 30 ? 253.5 : 248 - (high - 24) * 0.2
+        var p = Path()
+        for x in [172.0, 240.0] {
+            p.addRoundedRect(in: CGRect(x: x - wide / 2, y: middle - high / 2, width: wide, height: high), cornerSize: CGSize(width: min(wide, high) / 2, height: min(wide, high) / 2))
+        }
+        return p
+    }
+    var body: some View {
+        Canvas { context, size in
+            // The drawing without its empty edges
+            let scale = size.width / 336
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -34, y: -66)
+            context.fill(Self.outline, with: .color(Color(red: 0.11, green: 0.149, blue: 0.169)))
+            let filled = CGRect(x: 0, y: 340 - 268 * energy / 100, width: 400, height: 268)
+            var inside = context
+            inside.clip(to: Self.outline)
+            inside.fill(Path(filled), with: .color(energyColor(energy)))
+            inside.fill(Self.shade, with: .color(Color(red: 0.047, green: 0.078, blue: 0.086).opacity(0.2)))
+            context.stroke(Self.outline, with: .color(Self.line), style: StrokeStyle(lineWidth: 9, lineJoin: .round))
+            // Light on the empty part, dark on the full part, so they show wherever the edge is
+            context.fill(eyes, with: .color(Self.line))
+            var over = context
+            over.clip(to: Path(filled))
+            over.fill(eyes, with: .color(Color(red: 0.106, green: 0.165, blue: 0.141)))
+        }
+        .aspectRatio(336.0 / 280, contentMode: .fit)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct SmallBattery: View {
     var energy: Int
     var body: some View {
@@ -119,13 +171,23 @@ private struct SmallBattery: View {
 
 private struct Percent: View {
     var energy: Int
+    var size: Double
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(verbatim: "\(energy)").font(.display(50, .medium)).contentTransition(.numericText(value: Double(energy)))
-            Text(verbatim: "%").font(.display(22, .medium))
+        // Three digits are smaller, so the mountain keeps its place
+        let size = energy > 99 ? size * 0.8 : size
+        HStack(alignment: .bottom, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(verbatim: "\(energy)").font(.display(size, .medium)).contentTransition(.numericText(value: Double(energy)))
+                Text(verbatim: "%").font(.display(size * 0.44, .medium))
+            }
+            .foregroundStyle(energyColor(Double(energy)))
+            .fixedSize()
+            Spacer(minLength: 0)
+            Mascot(energy: Double(energy)).frame(maxWidth: 52)
+                // Level with the bottom of the digits
+                .padding(.bottom, size * 0.2)
         }
-        .foregroundStyle(energyColor(Double(energy)))
-        .lineLimit(1).fixedSize()
+        .lineLimit(1)
         .frame(height: 44)
         .accessibilityElement(children: .ignore).accessibilityLabel("Battery \(energy) percent")
     }
@@ -145,7 +207,7 @@ struct SmallGlance: View {
         VStack(alignment: .leading, spacing: 0) {
             if let glance, glance.isToday(now) {
                 let next = glance.ahead(now).first
-                Percent(energy: glance.energy)
+                Percent(energy: glance.energy, size: 44)
                 Spacer(minLength: 6)
                 SmallBattery(energy: glance.energy)
                 Spacer(minLength: 6)
@@ -167,15 +229,15 @@ struct MediumGlance: View {
     var now: Date
     var body: some View {
         if let glance, glance.isToday(now) {
-            HStack(spacing: 18) {
+            HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())).font(.display(12, .medium))
                     Spacer(minLength: 4)
-                    Percent(energy: glance.energy)
+                    Percent(energy: glance.energy, size: 40)
                     Spacer(minLength: 4)
                     SmallBattery(energy: glance.energy)
                 }
-                .frame(width: 106)
+                .frame(width: 118)
                 day(glance)
             }
             .lineLimit(1)
@@ -238,10 +300,11 @@ struct LockGlance: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let glance, glance.isToday(now) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: "\(glance.energy)%").font(.display(24)).contentTransition(.numericText(value: Double(glance.energy)))
+                HStack(spacing: 5) {
+                    Mascot(energy: Double(glance.energy)).frame(width: 27)
+                    Text(verbatim: "\(glance.energy)%").font(.display(22)).contentTransition(.numericText(value: Double(glance.energy)))
                     Spacer(minLength: 4)
-                    Text("\(glance.done) of \(glance.total) done").font(.display(14))
+                    Text("\(glance.done) of \(glance.total) done").font(.display(13))
                 }
                 Capsule().fill(.white.opacity(0.25)).frame(height: 7)
                     .overlay(alignment: .leading) {

@@ -29,7 +29,7 @@ final class Listener: ObservableObject {
     private var ending = false
     /// Words to expect, so "mall trip" isn't heard as "all trip"
     var hints: [String] = []
-    private static let common = ["schedule a mall trip", "mall trip", "dentist", "doctor", "haircut", "practice", "basketball", "tryouts", "homework", "study", "movie", "sleepover", "birthday party", "on Monday", "from 4 to 5 PM"]
+    private static let common = ["schedule a mall trip", "mall trip", "dentist", "doctor", "haircut", "practice", "tryouts", "homework", "study", "movie", "sleepover", "birthday party", "on Monday", "from 4 to 5 PM"]
 
     func start() async {
         stop()

@@ -173,6 +173,31 @@ final class Rules: XCTestCase {
         XCTAssertEqual(Reader("game tomorrow at 6 pm").event.end, 19 * 60)
     }
 
+    func testMoveBack() {
+        let s = store(59) { d in
+            d.events = [Event(title: "Tryouts", start: 17 * 60, end: 18 * 60)]
+            d.todos = [Todo(title: "Call", minutes: 10, start: 19 * 60), Todo(title: "Late", minutes: 20, start: 23 * 60 + 30), Todo(title: "Other", day: Day.today + 2, start: 600)]
+        }
+        func read() -> Int? { s.plan.first { if case .block(let b) = $0.part { return b.kind == .read } else { return false } }?.start }
+        let before = read()
+        s.moveBack(t); s.moveBack(t)
+        XCTAssertEqual(s.data.todos.map(\.start), [20 * 60, 23 * 60 + 30, 600])
+        XCTAssertEqual(s.data.events?[0].start, 17 * 60, "An event moved")
+        if School.on(t) != .school { XCTAssertEqual(read(), before.map { $0 + 60 }) }
+        s.notice?.undo?(s)
+        XCTAssertEqual(s.data.todos[0].start, 19 * 60 + 30)
+        XCTAssertEqual(s.data.movedBack, [t: 30])
+        s.moveBack(t + 2)
+        XCTAssertEqual(s.data.todos[2].start, 630)
+        XCTAssertFalse(s.canMoveBack(t + 4))
+        for _ in 0..<40 { s.moveBack(t) }
+        for p in s.plan { if p.start != nil { XCTAssertLessThanOrEqual(p.end, Store.evening) } }
+    }
+
+    func testNoBasketball() {
+        for energy in 15...100 { for day in 0..<14 { XCTAssertNotEqual(Plan.outsideKind(energy: energy, day: day, rest: false), "Basketball") } }
+    }
+
     func testGlance() throws {
         let s = store(59) { d in
             d.events = [Event(title: "Tryouts", start: 17 * 60, end: 18 * 60 + 30), Event(title: "Trip")]
@@ -206,10 +231,11 @@ final class Rules: XCTestCase {
         }
         var old = g, done = g
         old.day = Day.date(t - 1)
-        done.items = []; done.done = 4; done.energy = 90
+        done.items = []; done.done = 4; done.energy = 100
         let all = VStack(spacing: 20) {
             ForEach(Theme.allCases, id: \.self) { home($0, g) }
             home(.mountains, old); home(.winter, done); home(.beach, nil)
+            HStack(spacing: 16) { ForEach([15, 28, 32, 36, 40, 59, 80, 100], id: \.self) { Mascot(energy: $0).frame(width: 60) } }
             HStack(spacing: 20) { ForEach(Array([g, old, nil].enumerated()), id: \.offset) { LockGlance(glance: $1, now: now).frame(width: 160, height: 72) } }
         }
         .padding(20).background(Color(white: 0.25)).environment(\.colorScheme, .dark)

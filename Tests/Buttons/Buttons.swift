@@ -382,6 +382,15 @@ final class Buttons: XCTestCase {
         app.buttons["Undo"].tap(); gone(button("Chess club"), "the event taken back")
     }
 
+    func testMoveBackAndMascot() {
+        for e in ["15", "59", "100"] { start("-energy", e); sleep(2); shot("mascot-\(e)") }
+        start("-energy", "59", "-now", "420"); tab("Week")
+        let back = app.buttons["Move back 30 min"].firstMatch
+        sees(back, "Move back"); shot("move-back-1"); back.tap()
+        sees(like("moved back 30 minutes"), "the note"); shot("move-back-2")
+        tab("Today"); app.swipeUp(); sleep(1); shot("move-back-3")
+    }
+
     /// Puts Charge on the Home Screen the way a person does. Takes a picture at every step, since iOS names its buttons differently every year.
     func testWidgetOnHomeScreen() {
         start("-energy", "59"); sleep(2)

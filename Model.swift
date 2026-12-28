@@ -141,6 +141,8 @@ struct SavedData: Codable {
     var lateDays: Set<Int>? = nil
     /// The minute a day was caught up. What wasn't done by then starts from there.
     var catchUp: [Int: Int]? = nil
+    /// Minutes the rest of a day was moved back
+    var movedBack: [Int: Int]? = nil
     /// The highest level so far, so losing and earning back a few XP isn't celebrated twice
     var topLevel: Int? = nil
     var restDays: Set<Int> = [1, 4]
@@ -186,7 +188,7 @@ enum Plan {
 
     static func outsideKind(energy: Int, day: Int, rest: Bool) -> String {
         if rest || energy < 45 || energy >= fullDay { return "Walk" }
-        return day % 2 == 0 ? "Basketball" : "Run"
+        return "Run"
     }
 
     static func summary(_ e: Int) -> String {
@@ -437,7 +439,7 @@ final class Store: ObservableObject {
         let out = Plan.outside(e)
         if out >= 3 {
             let kind = Plan.outsideKind(energy: e, day: today, rest: isRestDay)
-            let detail = ["Walk": "Easy pace, outside", "Run": "Slow enough to talk", "Basketball": "Handles, then layups, then shots"][kind] ?? ""
+            let detail = ["Walk": "Easy pace, outside", "Run": "Slow enough to talk"][kind] ?? ""
             list.append(Block(kind: .outside, title: kind, detail: detail, minutes: out))
         }
         list.append(Block(kind: .study, title: nextHomework == nil ? "Study" : "Homework", detail: study, minutes: studyMinutes))
@@ -481,15 +483,18 @@ final class Store: ObservableObject {
         var taken = extras.compactMap { t in t.start.map { $0..<$0 + max(1, t.minutes) } }
         if school { taken.append(schoolStarts(today)..<School.ends) }
 
-        let caught = data.catchUp?[today] ?? 0
+        let caught = data.catchUp?[today] ?? 0, back = data.movedBack?[today] ?? 0
         var list: [Planned] = []
         for h in homes {
-            var next = h.home
+            var next = h.home, waited = false
             for part in h.parts {
                 let long: Int
                 // Short parts still get room for their name in the day view
                 switch part { case .block(let b): long = max(26, b.minutes); case .todo(let t): long = max(1, t.minutes) }
-                let from = isDone(Planned(part: part, home: h.home, moved: false)) ? 0 : caught
+                let done = isDone(Planned(part: part, home: h.home, moved: false))
+                // Moved back with the button in Week, from the first thing that isn't done
+                if !done, !waited { next += back; waited = true }
+                let from = done || caught == 0 ? 0 : caught + back
                 var at = max(next, from), before: Int?
                 while true {
                     let span = at..<at + long
@@ -519,7 +524,40 @@ final class Store: ObservableObject {
         now < Self.evening - 15 && plan.contains { $0.start != nil && $0.end <= now && !isDone($0) }
     }
     /// Plans what's left from now on
-    func catchUp(at now: Int) { data.catchUp = [today: (now + 4) / 5 * 5] }
+    func catchUp(at now: Int) {
+        var d = data
+        d.catchUp = [today: (now + 4) / 5 * 5]
+        d.movedBack = nil
+        data = d
+    }
+
+    /// Something on this day isn't done and can still go later. School and events stay where they are.
+    func canMoveBack(_ day: Int) -> Bool {
+        todos(on: day).contains { $0.start != nil && $0.doneOn == nil } || (day == today && plan.contains { $0.start != nil && !isDone($0) })
+    }
+    /// Everything on this day that isn't done goes later
+    func moveBack(_ day: Int, by minutes: Int = 30) {
+        let old = data, tasks = Set(todos(on: day).filter { $0.start != nil && $0.doneOn == nil }.map(\.id))
+        let times = plan.map(\.start)
+        var d = data
+        for i in d.todos.indices where tasks.contains(d.todos[i].id) {
+            // Nothing goes past midnight
+            if let at = d.todos[i].start, at + minutes + d.todos[i].minutes <= 24 * 60 { d.todos[i].start = at + minutes }
+        }
+        if day == today { d.movedBack = [today: (d.movedBack?[today] ?? 0) + minutes] }
+        data = d
+        if d.todos == old.todos, plan.map(\.start) == times {
+            data = old
+            say("There's no room left to move things back")
+            return
+        }
+        say("\(Day.name(day)) moved back \(minutes) minutes") { s in
+            var d = s.data
+            d.movedBack = old.movedBack
+            for t in old.todos where tasks.contains(t.id) { if let i = d.todos.firstIndex(where: { $0.id == t.id }) { d.todos[i].start = t.start } }
+            s.data = d
+        }
+    }
 
     func finish(_ kind: BlockKind, minutes: Int, xp: Int) {
         var d = data
@@ -600,12 +638,12 @@ final class Store: ObservableObject {
         let xp = UserDefaults.standard.integer(forKey: "xp")
         d.xp = xp == 0 ? 640 : xp
         d.xpByDay = [t: 45]
-        d.events = [Event(title: "Basketball tryouts", day: t, start: 17 * 60, end: 18 * 60 + 30, notes: "Bring both shoes"), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
+        d.events = [Event(title: "Volleyball tryouts", day: t, start: 17 * 60, end: 18 * 60 + 30, notes: "Bring both shoes"), Event(title: "Dentist", day: t + 2, start: 16 * 60 + 30), Event(title: "Science fair", day: t + 9)]
         d.restDays = [Day.weekday(t + 3)]
         d.exercises = [ExerciseLog(day: t - 5, exercise: "pushup", sets: [SetLog(reps: 10, weight: 0), SetLog(reps: 10, weight: 0), SetLog(reps: 9, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "pushup", sets: [SetLog(reps: 12, weight: 0), SetLog(reps: 11, weight: 0), SetLog(reps: 10, weight: 0)]),
                        ExerciseLog(day: t - 2, exercise: "curl", sets: [SetLog(reps: 12, weight: 8), SetLog(reps: 10, weight: 8)])]
-        d.outside = [OutsideLog(day: t - 3, kind: "Basketball", minutes: 25, calories: 140), OutsideLog(day: t - 1, kind: "Run", minutes: 18, calories: 150, miles: 1.6)]
+        d.outside = [OutsideLog(day: t - 3, kind: "Walk", minutes: 25, calories: 90), OutsideLog(day: t - 1, kind: "Run", minutes: 18, calories: 150, miles: 1.6)]
         d.habits[0].days = Set((0...4).map { t - $0 })
         d.habits[1].days = [t - 1, t - 3]
         d.goals[0].now = 33

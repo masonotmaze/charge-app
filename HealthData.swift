@@ -337,7 +337,7 @@ final class Health: ObservableObject {
             }
             return Reading(metric: m, value: days.last?.value ?? m.usual, note: m.addsUp ? nil : "3:40 PM", days: days)
         }
-        workouts = [Workout(id: UUID(), name: "Basketball", day: Day.today - 1, minutes: 45, details: ["410 cal", "146 bpm"]),
+        workouts = [Workout(id: UUID(), name: "Running", day: Day.today - 1, minutes: 45, details: ["410 cal", "146 bpm"]),
                     Workout(id: UUID(), name: "Run", day: Day.today - 3, minutes: 24, details: ["3.6 km", "265 cal", "158 bpm"])]
         loaded = true
     }

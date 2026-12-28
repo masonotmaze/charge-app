@@ -190,6 +190,15 @@ struct RollingNumber: View {
     }
 }
 
+/// The mountain beside the number, filling along with the bar
+struct MovingMascot: View {
+    @ObservedObject var motion: EnergyMotion
+    var body: some View {
+        // Makes room for the third digit
+        Mascot(energy: motion.shown).frame(width: 118 - 38 * min(1, max(0, motion.shown - 99)))
+    }
+}
+
 // MARK: - Battery
 
 struct BatteryControl: View {

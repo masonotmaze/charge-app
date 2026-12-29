@@ -17,6 +17,11 @@ struct Pose {
         return Pose(neck: m(a.neck, b.neck), hip: m(a.hip, b.hip), hand: m(a.hand, b.hand), foot: m(a.foot, b.foot),
                     hand2: m(a.hand2 ?? a.hand, b.hand2 ?? b.hand), foot2: m(a.foot2 ?? a.foot, b.foot2 ?? b.foot))
     }
+    /// Passes through `mid` halfway, for arms that swing around instead of going straight
+    static func mix(_ a: Pose, _ mid: Pose?, _ b: Pose, _ t: Double) -> Pose {
+        guard let mid else { return mix(a, b, t) }
+        return t < 0.5 ? mix(a, mid, t * 2) : mix(mid, b, t * 2 - 1)
+    }
 }
 
 private func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
@@ -31,6 +36,7 @@ struct Exercise: Identifiable {
     var seconds = false     // hold for seconds instead of counting reps
     var tempo = 2.6         // seconds for one full movement
     var from: Pose
+    var mid: Pose? = nil
     var to: Pose
 
     static let all: [Exercise] = [
@@ -70,6 +76,13 @@ struct Exercise: Identifiable {
         Exercise(id: "reach", name: "Overhead reach", cue: "Breathe in, reach up. Breathe out, relax.", reps: 30, most: 40, seconds: true, tempo: 5,
                  from: Pose(neck: p(0.5, 0.335), hip: p(0.5, 0.585), hand: p(0.54, 0.55), foot: p(0.5, 0.92)),
                  to: Pose(neck: p(0.5, 0.335), hip: p(0.5, 0.585), hand: p(0.52, 0.115), foot: p(0.5, 0.92))),
+        Exercise(id: "crunch", name: "Crunches", cue: "Hands on your thighs. Curl your shoulders up, lower back stays down.", reps: 12, most: 20,
+                 from: Pose(neck: p(0.29, 0.88), hip: p(0.54, 0.88), hand: p(0.48, 0.82), foot: p(0.73, 0.92)),
+                 to: Pose(neck: p(0.322, 0.758), hip: p(0.54, 0.88), hand: p(0.535, 0.765), foot: p(0.73, 0.92))),
+        Exercise(id: "jacks", name: "Jumping jacks", cue: "Land softly. Step side to side if you need it quiet.", reps: 20, most: 40, tempo: 1.2,
+                 from: Pose(neck: p(0.5, 0.335), hip: p(0.5, 0.585), hand: p(0.56, 0.55), foot: p(0.51, 0.92), hand2: p(0.44, 0.55), foot2: p(0.49, 0.92)),
+                 mid: Pose(neck: p(0.5, 0.32), hip: p(0.5, 0.57), hand: p(0.715, 0.34), foot: p(0.57, 0.895), hand2: p(0.285, 0.34), foot2: p(0.43, 0.895)),
+                 to: Pose(neck: p(0.5, 0.36), hip: p(0.5, 0.61), hand: p(0.59, 0.155), foot: p(0.635, 0.92), hand2: p(0.41, 0.155), foot2: p(0.365, 0.92))),
     ]
     static func get(_ id: String) -> Exercise { all.first { $0.id == id } ?? all[0] }
 }
@@ -84,7 +97,7 @@ struct Figure: View {
             Canvas { g, size in
                 let turn = clock.date.timeIntervalSinceReferenceDate / exercise.tempo
                 let t = still ? 1 : (1 - cos(turn * 2 * .pi)) / 2
-                draw(&g, size, Pose.mix(exercise.from, exercise.to, t))
+                draw(&g, size, Pose.mix(exercise.from, exercise.mid, exercise.to, t))
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -207,7 +220,13 @@ enum Trainer {
         if UserDefaults.standard.bool(forKey: "demo"), let one = UserDefaults.standard.string(forKey: "exercise") {
             return Session(title: "Workout", steps: [step(one, sets: 3, d)])
         }
-        if d.restDays.contains(weekday) {
+        let resting = d.restDays.contains(weekday)
+        if d.energy >= Plan.fullDay {
+            // Five moves, about two minutes a set with rest. The last dumbbell move changes from day to day.
+            let ids = ["jacks", "pushup", "squat", "crunch", ["row", "curl", "press"][((day % 3) + 3) % 3]]
+            return Session(title: "Home workout", steps: ids.map { step($0, sets: resting ? 2 : 3, d) })
+        }
+        if resting {
             let ids = d.energy < 40 ? ["reach"] : ["reach", "toes", "march"]
             return Session(title: "Rest day stretch", steps: ids.map { step($0, sets: d.energy < 40 ? 2 : 3, d) })
         }

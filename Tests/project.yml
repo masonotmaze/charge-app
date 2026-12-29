@@ -1,0 +1,39 @@
+# Only for the tests. The app itself is built by build-ipa.sh.
+name: Charge
+options: { deploymentTarget: { iOS: "26.0" }, createIntermediateGroups: true }
+settings: { SWIFT_VERSION: "5", CODE_SIGN_IDENTITY: "-", CODE_SIGNING_REQUIRED: false, TARGETED_DEVICE_FAMILY: "1" }
+targets:
+  Charge:
+    type: application
+    platform: iOS
+    sources:
+      - { path: ../App, includes: ["*.swift"] }
+      - { path: ../Assets, includes: ["*.jpg", "*.ttf"] }
+      - { path: ../Widget/Themes.xcassets }
+    dependencies: [{ target: ChargeWidgets }]
+    settings: { CODE_SIGN_ENTITLEMENTS: ../Widget/Test.entitlements, ASSETCATALOG_COMPILER_APPICON_NAME: "", INFOPLIST_FILE: ../App/Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: Charge, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia, ENABLE_DEBUG_DYLIB: false }
+  ChargeWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - { path: ../Widget, includes: ["*.swift"] }
+      - { path: ../Widget/Themes.xcassets }
+      - { path: ../App, includes: ["Glance.swift", "Style.swift"] }
+      - { path: ../Assets, includes: ["*.ttf"] }
+    settings: { CODE_SIGN_ENTITLEMENTS: ../Widget/Test.entitlements, INFOPLIST_FILE: ../Widget/Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: ChargeWidgets, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.widgets, ENABLE_DEBUG_DYLIB: false }
+  Rules:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Rules]
+    dependencies: [{ target: Charge }]
+    settings: { GENERATE_INFOPLIST_FILE: true, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.rules }
+  Buttons:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Buttons]
+    dependencies: [{ target: Charge }]
+    settings: { GENERATE_INFOPLIST_FILE: true, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.buttons }
+schemes:
+  Charge:
+    build: { targets: { Charge: all, ChargeWidgets: all, Rules: [test], Buttons: [test] } }
+    test: { targets: [Rules, Buttons] }

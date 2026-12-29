@@ -16,12 +16,12 @@ compile() {
     exit 1
   }
 }
-compile -module-name Charge *.swift -o "$APP/Charge"
-cp Info.plist "$APP/Info.plist"; cp denali.jpg kobuk.jpg Outfit_*.ttf Outfit-LICENSE.txt "$APP/"
+compile -module-name Charge App/*.swift -o "$APP/Charge"
+cp App/Info.plist "$APP/Info.plist"; cp Assets/{*.jpg,*.ttf,Outfit-LICENSE.txt} "$APP/"
 mkdir -p build/Assets.xcassets/AppIcon.appiconset
 echo '{"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/Contents.json
 echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > build/Assets.xcassets/AppIcon.appiconset/Contents.json
-cp icon.png build/Assets.xcassets/AppIcon.appiconset/
+cp Assets/icon.png build/Assets.xcassets/AppIcon.appiconset/
 xcrun actool build/Assets.xcassets Widget/Themes.xcassets --compile "$APP" --platform $SDK --minimum-deployment-target 26.0 --target-device iphone --app-icon AppIcon --output-partial-info-plist build/icon.plist > build/actool.log
 /usr/libexec/PlistBuddy -c "Merge build/icon.plist" "$APP/Info.plist"
 finish() {
@@ -32,9 +32,9 @@ finish "$APP/Info.plist"
 
 # The widgets are a program of their own inside the app. Its version has to match the app's.
 EXT=build/ChargeWidgets.appex; rm -rf "$EXT"; mkdir -p "$EXT"
-compile -module-name ChargeWidgets -application-extension -Xlinker -e -Xlinker _NSExtensionMain Widget/*.swift Glance.swift Style.swift -o "$EXT/ChargeWidgets"
-cp Widget/Info.plist Outfit_*.ttf "$EXT/"
-for k in CFBundleShortVersionString CFBundleVersion; do /usr/libexec/PlistBuddy -c "Set :$k $(/usr/libexec/PlistBuddy -c "Print :$k" Info.plist)" "$EXT/Info.plist"; done
+compile -module-name ChargeWidgets -application-extension -Xlinker -e -Xlinker _NSExtensionMain Widget/*.swift App/Glance.swift App/Style.swift -o "$EXT/ChargeWidgets"
+cp Widget/Info.plist Assets/*.ttf "$EXT/"
+for k in CFBundleShortVersionString CFBundleVersion; do /usr/libexec/PlistBuddy -c "Set :$k $(/usr/libexec/PlistBuddy -c "Print :$k" App/Info.plist)" "$EXT/Info.plist"; done
 xcrun actool Widget/Themes.xcassets --compile "$EXT" --platform $SDK --minimum-deployment-target 26.0 --target-device iphone --output-partial-info-plist build/themes.plist > build/actool.log
 finish "$EXT/Info.plist"
 add_widgets() { mkdir -p "$APP/PlugIns"; cp -R "$EXT" "$APP/PlugIns/"; codesign -f -s - "$APP/PlugIns/ChargeWidgets.appex"; }
@@ -42,9 +42,9 @@ add_widgets() { mkdir -p "$APP/PlugIns"; cp -R "$EXT" "$APP/PlugIns/"; codesign 
 if [ $SDK = iphonesimulator ]; then add_widgets; codesign -s - "$APP"; exit; fi
 (cd build && rm -f Charge.ipa Charge-health.ipa Charge-widgets.ipa && zip -qry Charge.ipa Payload && unzip -l Charge.ipa)
 # Some signing tools only add HealthKit if the app already asks for it. This copy does, so it needs a profile that has it.
-codesign -s - --entitlements Charge.entitlements "$APP"
+codesign -s - --entitlements App/Charge.entitlements "$APP"
 (cd build && zip -qry Charge-health.ipa Payload)
 # If a certificate can't sign the widgets, the two copies above still install.
 add_widgets
-codesign -f -s - --entitlements Charge.entitlements "$APP"
+codesign -f -s - --entitlements App/Charge.entitlements "$APP"
 (cd build && zip -qry Charge-widgets.ipa Payload && unzip -l Charge-widgets.ipa)

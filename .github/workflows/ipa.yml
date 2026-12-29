@@ -51,7 +51,7 @@ jobs:
           CHECK=$(jq -n --rawfile r results.txt --arg s "$GITHUB_SHA" '{name:"Buttons",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"Buttons",summary:$r[0:60000]}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
           for f in /tmp/charge-shots/*.png; do
             sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
-            jq -n --rawfile r results.txt --arg n "$(basename "$f" .png)" --rawfile b <(base64 -i small.jpg | tr -d '\n') '{output:{title:"Buttons",summary:$r[0:60000],annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > note.json
+            jq -n --rawfile r results.txt --arg n "$(basename "$f" .png)" --rawfile b <(base64 -i small.jpg | tr -d '\n') '{output:{title:"Buttons",summary:$r[0:60000],annotations:[{path:"App/App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > note.json
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input note.json --jq .output.annotations_count || echo "$f was too big"
           done
   ipa:
@@ -126,6 +126,6 @@ jobs:
           for f in build/shots/*.png; do
             n=$(basename "$f" .png); case $n in move-*|warmup) continue;; esac
             sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out build/small.jpg > /dev/null
-            jq -n --arg n "$n" --rawfile b <(base64 -i build/small.jpg | tr -d '\n') '{output:{title:"Screenshots",summary:"Small copies, as base64",annotations:[{path:"App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > build/note.json
+            jq -n --arg n "$n" --rawfile b <(base64 -i build/small.jpg | tr -d '\n') '{output:{title:"Screenshots",summary:"Small copies, as base64",annotations:[{path:"App/App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > build/note.json
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input build/note.json --jq .output.annotations_count || echo "$n was too big"
           done

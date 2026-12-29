@@ -7,17 +7,19 @@ targets:
     type: application
     platform: iOS
     sources:
-      - { path: .., includes: ["*.swift", "*.jpg", "*.ttf"] }
+      - { path: ../App, includes: ["*.swift"] }
+      - { path: ../Assets, includes: ["*.jpg", "*.ttf"] }
       - { path: ../Widget/Themes.xcassets }
     dependencies: [{ target: ChargeWidgets }]
-    settings: { CODE_SIGN_ENTITLEMENTS: ../Widget/Test.entitlements, ASSETCATALOG_COMPILER_APPICON_NAME: "", INFOPLIST_FILE: ../Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: Charge, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia, ENABLE_DEBUG_DYLIB: false }
+    settings: { CODE_SIGN_ENTITLEMENTS: ../Widget/Test.entitlements, ASSETCATALOG_COMPILER_APPICON_NAME: "", INFOPLIST_FILE: ../App/Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: Charge, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia, ENABLE_DEBUG_DYLIB: false }
   ChargeWidgets:
     type: app-extension
     platform: iOS
     sources:
       - { path: ../Widget, includes: ["*.swift"] }
       - { path: ../Widget/Themes.xcassets }
-      - { path: .., includes: ["Glance.swift", "Style.swift", "*.ttf"] }
+      - { path: ../App, includes: ["Glance.swift", "Style.swift"] }
+      - { path: ../Assets, includes: ["*.ttf"] }
     settings: { CODE_SIGN_ENTITLEMENTS: ../Widget/Test.entitlements, INFOPLIST_FILE: ../Widget/Info.plist, GENERATE_INFOPLIST_FILE: false, PRODUCT_NAME: ChargeWidgets, PRODUCT_BUNDLE_IDENTIFIER: com.bhoupjl.lxowshbsia.widgets, ENABLE_DEBUG_DYLIB: false }
   Rules:
     type: bundle.unit-test

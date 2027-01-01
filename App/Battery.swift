@@ -158,7 +158,7 @@ struct RollingNumber: View {
             .blur(radius: min(4, speed * 0.03))
             .padding(-spare)
             .frame(width: cell * (2 + third), height: height, alignment: .leading)
-            Text("%").font(.display(44, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
+            Text("%").font(.display(size * 0.38, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
         }
         .foregroundStyle(energyColor(value))
         .accessibilityElement()
@@ -194,8 +194,8 @@ struct RollingNumber: View {
 struct MovingMascot: View {
     @ObservedObject var motion: EnergyMotion
     var body: some View {
-        // Makes room for the third digit
-        Mascot(energy: motion.shown).frame(width: 118 - 38 * min(1, max(0, motion.shown - 99)))
+        // A stable footprint keeps the slider still at 100%.
+        Mascot(energy: motion.shown).frame(width: 86)
     }
 }
 
@@ -220,6 +220,10 @@ struct BatteryControl: View {
                 UnevenRoundedRectangle(topLeadingRadius: 19, bottomLeadingRadius: 19, bottomTrailingRadius: front, topTrailingRadius: front)
                     .fill(color)
                     .frame(width: max(34, full * motion.fill / 100))
+                    .overlay(alignment: .trailing) {
+                        Capsule().fill(Ink.dark.opacity(0.5)).frame(width: 4, height: 26)
+                            .padding(.trailing, 10).allowsHitTesting(false)
+                    }
                     .padding(inset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -243,7 +247,7 @@ struct BatteryControl: View {
                             }
                     )
             }
-            .frame(height: 108)
+            .frame(height: 76)
             .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
             Capsule().fill(motion.fill > 99 ? color : .white.opacity(0.4)).frame(width: 6, height: 34)
         }

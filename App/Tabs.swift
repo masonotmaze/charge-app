@@ -19,7 +19,7 @@ struct TodoRow: View {
         HStack(spacing: 12) {
             Button { withAnimation(.spring(duration: 0.4)) { store.toggle(todo) } } label: {
                 Check(on: todo.doneOn != nil, color: energyColor(Double(store.data.energy)))
-                    .earns(10, when: todo.doneOn != nil, color: energyColor(Double(store.data.energy))).frame(width: 34, height: 40).contentShape(Rectangle())
+                    .earns(10, when: todo.doneOn != nil, color: energyColor(Double(store.data.energy))).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(Press())
             .accessibilityLabel(todo.doneOn == nil ? "Mark \(todo.title) done" : "Mark \(todo.title) not done")
@@ -108,17 +108,17 @@ struct WeekView: View {
     var body: some View {
         ZStack {
             Screen(title: nil) {
-                Text("Week").font(.display(38))
+                Text("Week").font(.display(36)).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {
-                        // The dot opens the calendar, which grows out of it
                         Button { Feel.pick(store.data); month = true } label: {
-                            Circle().fill(energyColor(Double(store.data.energy))).frame(width: 14, height: 14)
+                            Image(systemName: "calendar").font(.system(size: 19, weight: .medium))
                                 .matchedTransitionSource(id: "month", in: space)
                                 .frame(width: 44, height: 44).contentShape(Circle())
                         }
                         .buttonStyle(Press())
                         .accessibilityLabel("Calendar")
-                        .offset(x: 42, y: 2)
+                        .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .leading) {
@@ -224,9 +224,9 @@ struct WeekView: View {
                     .draggable(t.id.uuidString) { Text(t.title).padding(12).background(.black.opacity(0.7), in: .capsule) }
             }
         }
-        .padding(.vertical, 18)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .background { RoundedRectangle(cornerRadius: 18).fill(color.opacity(over == day ? 0.28 : 0)).padding(.horizontal, -8) }
+        .background { RoundedRectangle(cornerRadius: 18).fill(color.opacity(over == day ? 0.28 : (day == store.today ? 0.09 : 0))).padding(.horizontal, -8) }
         .contentShape(Rectangle())
         .onTapGesture { show(day) }
         .accessibilityAction(named: "Open day") { show(day) }
@@ -324,6 +324,10 @@ struct BetterView: View {
     private var habits: some View {
         VStack(alignment: .leading, spacing: 12) {
             Heading(text: "Habits", side: "\(store.data.habits.filter { $0.days.contains(store.today) }.count) of \(store.data.habits.count)")
+            if !store.data.habits.isEmpty {
+                let done = store.data.habits.filter { $0.days.contains(store.today) }.count
+                Meter(part: Double(done) / Double(store.data.habits.count), color: color, height: 6)
+            }
             ForEach(store.data.habits) { h in
                 Hairline()
                 Button { flip(h) } label: {
@@ -341,9 +345,10 @@ struct BetterView: View {
                         .animation(.spring(duration: 0.4), value: h.days)
                         .accessibilityHidden(true)
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
+                .accessibilityValue(h.days.contains(store.today) ? "Done today" : "Open today")
                 .contextMenu {
                     Button("Rename") { newName = h.title; renaming = h }
                     Button("Delete", role: .destructive) { withAnimation { store.remove(h) } }
@@ -389,7 +394,7 @@ struct BetterView: View {
                         Image(systemName: g.now < g.target ? "plus" : "checkmark").font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(g.now < g.target ? .white : color)
                             .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 42, height: 42)
+                            .frame(width: 44, height: 44)
                     }
                         .buttonStyle(Press())
                         .glassEffect(.regular.interactive(g.now < g.target), in: .circle)
@@ -498,15 +503,16 @@ struct ProgressTab: View {
                 Hairline()
                 fact("Longest streak", store.bestStreak == 1 ? "1 day" : "\(store.bestStreak) days")
                 Hairline()
-                fact("Time put in, last 7 days", Day.length(store.data.minutesByDay.filter { $0.key > store.today - 7 }.values.reduce(0, +)))
+                Heading(text: "Last 7 days")
+                fact("Time spent", Day.length(store.data.minutesByDay.filter { $0.key > store.today - 7 }.values.reduce(0, +)))
                 Hairline()
-                fact("The 7 days before", Day.length(store.data.minutesByDay.filter { $0.key <= store.today - 7 && $0.key > store.today - 14 }.values.reduce(0, +)))
+                fact("Previous week", Day.length(store.data.minutesByDay.filter { $0.key <= store.today - 7 && $0.key > store.today - 14 }.values.reduce(0, +)))
                 Hairline()
-                fact("Tasks done, last 7 days", "\(store.data.todos.filter { ($0.doneOn ?? 0) > store.today - 7 }.count)")
+                fact("Tasks done", "\(store.data.todos.filter { ($0.doneOn ?? 0) > store.today - 7 }.count)")
                 let charge = store.data.energyByDay.filter { $0.key > store.today - 7 && $0.key <= store.today }.values
                 if !charge.isEmpty {
                     Hairline()
-                    fact("Average battery, last 7 days", "\(charge.reduce(0, +) / charge.count)%")
+                    fact("Average energy", "\(charge.reduce(0, +) / charge.count)%")
                 }
             }
             .panel()
@@ -648,7 +654,7 @@ struct XPTab: View {
     @EnvironmentObject private var store: Store
     @State private var grown = false
     /// The pathway: a new rank at each of these levels
-    private static let ranks = [(1, "Kinda bad"), (5, "Getting there"), (10, "Solid"), (25, "Beast"), (50, "Master"), (100, "Grandmaster")]
+    private static let ranks = [(1, "Trailhead"), (5, "Explorer"), (10, "Hiker"), (25, "Climber"), (50, "Mountaineer"), (100, "Summit")]
     static func rank(_ level: Int) -> String { ranks.last { $0.0 <= level }?.1 ?? "" }
 
     private struct Way: Identifiable { var id: String; var name: String; var worth: String; var done: Bool }
@@ -687,7 +693,7 @@ struct XPTab: View {
                     Text(verbatim: "\(level.number)").font(.display(104, .medium).monospacedDigit()).foregroundStyle(color)
                         .contentTransition(.numericText(value: Double(level.number)))
                         .animation(.smooth(duration: 0.5), value: level.number)
-                    Text(rank).font(.title3.weight(.medium))
+                    Text(rank).font(.title3.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 165)
                 }
                 .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
             }

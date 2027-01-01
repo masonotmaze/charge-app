@@ -5,6 +5,7 @@ struct TodayView: View {
     /// Not observed here: only the number and the battery redraw on every frame
     @State private var motion = EnergyMotion(59)
     @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var open: Block?
     @State private var settings = false
     @State private var editing: Todo?
@@ -62,7 +63,7 @@ struct TodayView: View {
         store.blocks.reduce(0) { $0 + $1.minutes } + store.extras.reduce(0) { $0 + $1.minutes }
     }
     private var line: String {
-        if store.data.energyByDay[store.today] == nil { return "How much energy do you have today? Slide the battery." }
+        if store.data.energyByDay[store.today] == nil { return "Slide to set your energy." }
         return store.allDone ? "All done. The rest of the day is yours." : Plan.summary(store.data.energy)
     }
     private var moved: Int { store.data.todos.filter(store.wasMoved).count }
@@ -74,7 +75,10 @@ struct TodayView: View {
                 HStack {
                     Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium))
                     Spacer()
-                    Text("Level \(store.level.number)").font(.subheadline.weight(.medium))
+                    if !typeSize.isAccessibilitySize {
+                        Text("Level \(store.level.number)").font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 10).padding(.vertical, 5).background(.black.opacity(0.25), in: Capsule())
+                    }
                     Button { settings = true } label: { Image(systemName: "gearshape").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Circle()) }
                         .glassEffect(.regular.interactive(), in: .circle)
                         .buttonStyle(Press())
@@ -84,11 +88,12 @@ struct TodayView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .bottom, spacing: 0) {
-                        RollingNumber(motion: motion, size: 120)
+                        RollingNumber(motion: motion, size: 88)
+                            .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
                         Spacer(minLength: 6)
                         MovingMascot(motion: motion)
                     }
-                    ZStack(alignment: .leading) { Text(line).font(.title3.weight(.medium)).lineLimit(2, reservesSpace: true).id(line).transition(.blurReplace) }
+                    ZStack(alignment: .leading) { Text(line).font(.headline).lineLimit(typeSize.isAccessibilitySize ? 5 : 2, reservesSpace: !typeSize.isAccessibilitySize).fixedSize(horizontal: false, vertical: true).id(line).transition(.blurReplace) }
                         .animation(.smooth(duration: 0.35), value: line)
                 }
 
@@ -108,7 +113,7 @@ struct TodayView: View {
                 }
 
                 // Once a minute, so "in 25 min" keeps counting
-                TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color) }
+                TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color, page) }
             }
             // Keeps what it understood, and Add, above the keyboard
             .onChange(of: adding) { _, on in if on { showAdder(page, after: 0.35) } }
@@ -152,22 +157,28 @@ struct TodayView: View {
         }
     }
 
-    private func day(_ now: Int, _ color: Color) -> some View {
+    private func day(_ now: Int, _ color: Color, _ page: ScrollViewProxy) -> some View {
         let slots = slots
         // The first thing that isn't over or done
-        let next = slots.lazy.flatMap(\.rows).first { $0.start != nil && !$0.done && $0.end > now }
+        let next = slots.flatMap(\.rows).filter { $0.start != nil && !$0.done && $0.end > now }
+            .min { ($0.start ?? Self.whenever) < ($1.start ?? Self.whenever) }
         return VStack(alignment: .leading, spacing: 14) {
             Heading(text: "Your day", side: Day.length(total))
+            completion(color)
+            if let next, let start = next.start {
+                focusRow(next, start: start, now: now, color: color, page: page)
+            }
             adder(color)
             if store.isBehind(at: now) {
                 Hairline()
-                HStack(spacing: 12) {
-                    Text("Running behind? Plan the rest from now.").font(.footnote).foregroundStyle(Ink.soft)
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text("Replan from now?").font(.footnote).foregroundStyle(Ink.soft)
                     Spacer(minLength: 0)
                     Button {
                         withAnimation(.smooth(duration: 0.45)) { store.catchUp(at: now) }
                         Feel.success(store.data)
-                    } label: { Text("Catch up").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44).contentShape(Capsule()) }
+                    } label: { Text("Catch up").font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: true).padding(.horizontal, 16).frame(minHeight: 44).contentShape(Capsule()) }
                         .buttonStyle(Press())
                         .glassEffect(.regular.interactive(), in: .capsule)
                 }
@@ -200,6 +211,7 @@ struct TodayView: View {
                             .background { if here { RoundedRectangle(cornerRadius: 14).fill(color.opacity(0.16)).padding(-9) } }
                             // Over and not done steps back, but can still be done
                             .opacity(r.start != nil && r.end <= now && !r.done ? 0.6 : 1)
+                            .id("plan-" + r.id)
                             .transition(.blurReplace)
                         }
                     }
@@ -220,12 +232,64 @@ struct TodayView: View {
         .animation(.smooth(duration: 0.35), value: next?.id)
     }
 
+    private func completion(_ color: Color) -> some View {
+        let blocks = store.blocks, tasks = store.extras
+        let count = blocks.count + tasks.count
+        let finished = blocks.filter(store.isDone).count + tasks.filter { $0.doneOn != nil }.count
+        return VStack(alignment: .leading, spacing: 7) {
+            Meter(part: Double(finished) / Double(max(1, count)), color: color, height: 6)
+            Text("\(finished) of \(count) done").font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(Ink.soft).contentTransition(.numericText())
+                .accessibilityIdentifier("day-completion")
+        }
+    }
+
+    private func focusRow(_ row: Row, start: Int, now: Int, color: Color, page: ScrollViewProxy) -> some View {
+        let title: String
+        switch row.entry {
+        case .block(let b): title = b.title
+        case .todo(let t): title = t.title
+        case .event(let e): title = e.title
+        case .school: title = "School"
+        }
+        return Button {
+            withAnimation(calm ? nil : .smooth(duration: 0.35)) {
+                page.scrollTo("plan-" + row.id, anchor: .center)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Capsule().fill(color).frame(width: 4, height: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(start <= now ? "Happening now" : "Up next · " + Day.clock(start))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                    Text(title).font(.headline).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.down").foregroundStyle(color).accessibilityHidden(true)
+            }
+            .padding(12).background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityIdentifier("jump-to-next")
+        .accessibilityHint("Scrolls to this item in your schedule")
+    }
+
     /// Type a sentence and see what it becomes before you add it
     private func adder(_ color: Color) -> some View {
         let read = Reader(typed)
         return VStack(alignment: .leading, spacing: 14) {
-            TextField("Add something", text: $typed, prompt: Text("Add something, like dentist tue 4pm").foregroundStyle(Ink.soft))
-                .submitLabel(.done).focused($adding).onSubmit { add(read) }
+            HStack(spacing: 10) {
+                Image(systemName: "plus.circle.fill").foregroundStyle(color).accessibilityHidden(true)
+                TextField("Add something", text: $typed, prompt: Text("Add something").foregroundStyle(Ink.soft))
+                    .submitLabel(.done).focused($adding).onSubmit { add(read) }
+            }
+            .padding(.horizontal, 12).frame(minHeight: 46)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle()).onTapGesture { adding = true }
+            if adding && typed.isEmpty {
+                Text("Try “Dentist Tue 4pm”").font(.footnote).foregroundStyle(Ink.soft)
+            }
             if !read.title.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     if read.timed {
@@ -283,7 +347,7 @@ struct TodayView: View {
                     Minutes(value: b.minutes).font(.system(.body, weight: .semibold))
                         .foregroundStyle(done ? Ink.soft : color)
                 }
-                .contentShape(Rectangle())
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(Press())
         case .school:
@@ -300,7 +364,7 @@ struct TodayView: View {
                     Spacer(minLength: 10)
                     if let end = e.end { Text("until \(Day.dial(end))").foregroundStyle(Ink.soft) }
                 }
-                .contentShape(Rectangle())
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(Press())
         case .todo(let t):
@@ -311,7 +375,7 @@ struct TodayView: View {
                     Spacer(minLength: 10)
                     Minutes(value: t.minutes).font(.system(.body)).foregroundStyle(Ink.soft)
                 }
-                .contentShape(Rectangle())
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(Press())
             .contextMenu {

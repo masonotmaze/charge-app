@@ -8,6 +8,7 @@ struct HealthTab: View {
     var active: Bool
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var health: Health
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var picked: Reading?
 
     var body: some View {
@@ -83,15 +84,22 @@ struct HealthTab: View {
     }
 
     private func row(_ name: String, _ note: String?, _ value: String, _ days: [Reading.DayValue] = []) -> some View {
-        HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).multilineTextAlignment(.leading)
                 if let note { Text(note).font(.footnote).foregroundStyle(Ink.soft).multilineTextAlignment(.leading) }
             }
-            Spacer(minLength: 0)
-            if days.count > 2 { Spark(days: days.suffix(14).map(\.value)).stroke(Ink.soft, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)).frame(width: 46, height: 20) }
-            Text(value).font(.system(.title3, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize().frame(minWidth: days.isEmpty ? nil : 92, alignment: .trailing)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            if days.count > 2 && typeSize <= .large {
+                Spark(days: days.suffix(14).map(\.value))
+                    .stroke(energyColor(Double(store.data.energy)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    .frame(width: 40, height: 20).accessibilityHidden(true)
+            }
+            Text(value).font(.system(.title3, weight: .semibold).monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
         }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -196,6 +204,7 @@ private struct TrendPage: View {
 
 /// Apple's own ring view. Its rules: a black circle behind it, and labels in the ring's color.
 private struct RingsCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var store: Store
     var week: [HKActivitySummary]
 
@@ -220,7 +229,8 @@ private struct RingsCard: View {
         VStack(alignment: .leading, spacing: 14) {
             let last = day(week.count - 1)
             Heading(text: "Activity rings", side: last == store.today ? "" : Day.name(last))
-            HStack(spacing: 20) {
+            let layout = typeSize > .large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+            layout {
                 Rings(summary: summary)
                     .frame(width: 118, height: 118)
                     .padding(8)

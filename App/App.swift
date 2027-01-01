@@ -158,7 +158,7 @@ struct Backdrop: View {
                 }
             }
             // The light goes down with your battery
-            .overlay(Color.black.opacity((store.data.background == "denali" ? 0.12 : 0.34) + 0.32 * Double(100 - store.data.energy) / 85))
+            .overlay(Color.black.opacity((store.data.background == "denali" ? 0.32 : 0.46) + 0.19 * Double(100 - store.data.energy) / 85))
             .animation(.easeOut(duration: 0.7), value: store.data.energy)
             .clipped()
             .ignoresSafeArea()
@@ -172,7 +172,7 @@ struct Screen<Content: View>: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
-                if let title { Text(title).font(.display(38)).padding(.top, 8) }
+                if let title { Text(title).font(.display(36)).accessibilityAddTraits(.isHeader).padding(.top, 8) }
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +186,9 @@ struct Screen<Content: View>: View {
 extension View {
     func panel() -> some View {
         padding(Card.inside).frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: Card.radius))
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: Card.radius))
+            .background(Ink.dark.opacity(0.52), in: RoundedRectangle(cornerRadius: Card.radius))
+            .overlay { RoundedRectangle(cornerRadius: Card.radius).strokeBorder(.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false) }
     }
     /// A form that looks like the cards: the landscape behind it, glassy rows, same corners and margins
     func cardForm() -> some View {
@@ -249,9 +251,12 @@ struct Heading: View {
     var side: String = ""
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text).font(.headline)
-            Spacer()
-            Text(side).font(.subheadline).foregroundStyle(Ink.soft).contentTransition(.numericText())
+            Text(text).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if !side.isEmpty {
+                Spacer(minLength: 8)
+                Text(side).font(.subheadline.monospacedDigit()).foregroundStyle(Ink.soft)
+                    .multilineTextAlignment(.trailing).contentTransition(.numericText())
+            }
         }
     }
 }

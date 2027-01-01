@@ -160,6 +160,24 @@ final class Buttons: XCTestCase {
         let row = like("120 calories"); reach(row); sees(row, "walk in Progress"); shot("progress-outside")
     }
 
+    func testTodayOverview() {
+        start("-energy", "100", "-now", "420")
+        let progress = app.staticTexts["day-completion"]
+        sees(progress, "Today's completion count")
+        XCTAssertTrue(progress.label.hasPrefix("0 of "))
+        let next = app.buttons["jump-to-next"]
+        sees(next, "Next activity")
+        XCTAssertTrue(next.label.contains("Read"))
+        next.tap()
+        XCTAssertTrue(button("Read").isHittable)
+        let bag = button("Pack gym bag")
+        reach(bag)
+        bag.tap()
+        XCTAssertTrue(progress.label.hasPrefix("1 of "))
+        app.swipeDown()
+        shot("today-progress")
+    }
+
     func testTicksGiveXP() {
         start("-energy", "100")
         let bag = button("Pack gym bag"); reach(bag); bag.tap()

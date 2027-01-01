@@ -19,7 +19,7 @@ func energyColor(_ energy: Double) -> Color {
 }
 
 enum Ink {
-    static let soft = Color.white.opacity(0.76)
+    static let soft = Color.white.opacity(0.84)
     static let line = Color.white.opacity(0.15)
     static let dark = Color(red: 0.07, green: 0.10, blue: 0.11)
     static let skin = Color(red: 0.94, green: 0.87, blue: 0.79)
@@ -28,11 +28,11 @@ enum Ink {
 
 /// The one card: every screen, sheet and list uses these
 enum Card {
-    static let radius = 26.0
+    static let radius = 22.0
     /// From the card's edge to what's in it
     static let inside = 18.0
     /// From the screen's edge to the card
-    static let side = 22.0
+    static let side = 18.0
 }
 
 extension Font {

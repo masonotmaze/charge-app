@@ -44,9 +44,12 @@ extension Font {
 
 /// Glass presses in a little under the finger
 struct Press: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var calm
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed && !calm ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .contentShape(Rectangle())
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

@@ -15,6 +15,31 @@ struct TodayView: View {
     @State private var asTask = false
     @FocusState private var adding: Bool
 
+    @State private var preview: Int?
+    @State private var short = false
+    @State private var skipped: Int?
+
+    private func applyEnergy(_ energy: Int) {
+        preview = nil
+        let value = store.data.energy, day = store.today, logged = store.data.energyByDay[day]
+        let old = store.layout
+        store.setEnergy(energy)
+        if old != store.layout {
+            store.say("Schedule adjusted") { model in
+                guard model.today == day, model.data.energy == energy else { return }
+                var data = model.data
+                data.energy = value
+                data.energyByDay[day] = logged
+                model.data = data
+            }
+        }
+    }
+
+    private func launch(_ b: Block, run: Bool = false) {
+        if b.kind == .read || b.kind == .study { store.startFocus(b, run: run) }
+        else { open = b }
+    }
+
     enum Entry: Identifiable {
         case block(Block), todo(Todo), school, event(Event)
         var id: String { switch self { case .block(let b): return b.id; case .todo(let t): return t.id.uuidString; case .school: return "school"; case .event(let e): return e.id.uuidString } }
@@ -84,37 +109,48 @@ struct TodayView: View {
                         .buttonStyle(Press())
                         .accessibilityLabel("Settings")
                 }
-                .padding(.top, 4)
+                .padding(.top, 4).id("energy-top")
 
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        RollingNumber(motion: motion, size: 88)
+                    GeometryReader { geo in
+                      HStack(alignment: .bottom, spacing: 0) {
+                        RollingNumber(motion: motion, size: min(120, (geo.size.width - 82) / 2.34))
+                            .scaleEffect(short && preview == nil ? 0.8 : 1, anchor: .bottomLeading)
+                            .animation(calm ? nil : .smooth(duration: 0.22), value: short && preview == nil)
                             .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
                         Spacer(minLength: 6)
                         MovingMascot(motion: motion)
-                    }
+                      }
+                    }.frame(height: 110)
                     ZStack(alignment: .leading) { Text(line).font(.headline).lineLimit(typeSize.isAccessibilitySize ? 5 : 2, reservesSpace: !typeSize.isAccessibilitySize).fixedSize(horizontal: false, vertical: true).id(line).transition(.blurReplace) }
                         .animation(.smooth(duration: 0.35), value: line)
                 }
 
                 VStack(spacing: 8) {
                     BatteryControl(motion: motion) {
-                        Feel.ready(store.data)
+                        preview = store.data.energy; Feel.ready(store.data)
                     } done: {
-                        store.setEnergy(Int(motion.line.rounded()))
+                        applyEnergy(Int(motion.line.rounded()))
                         Feel.tap(store.data)
                     }
-                    // 15% sits under the lowest point the bar goes to, not under the empty edge
-                    Text("100%").padding(.trailing, 18).frame(maxWidth: .infinity, alignment: .trailing)
-                        .overlay {
-                            GeometryReader { g in Text("15%").fixedSize().position(x: 7 + (g.size.width - 25) * 0.15, y: g.size.height / 2) }
-                        }
-                        .font(.footnote).foregroundStyle(.white.opacity(0.75)).accessibilityHidden(true)
+                    EnergyScale(motion: motion)
+                    if let preview, preview < store.data.energy { EnergyPreview(energy: preview) }
+                    if skipped != store.today, let guess = WeekReport.suggestion(store.data, today: store.today) {
+                        VStack(alignment: .leading) {
+                            Text("You averaged \(guess)% on this weekday. Start there or slide to adjust.")
+                            HStack {
+                                Button("Use \(guess)%") { applyEnergy(guess) }
+                                Button("Skip") { skipped = store.today }
+                            }.buttonStyle(.glass)
+                        }.font(.subheadline)
+                    }
                 }
 
                 // Once a minute, so "in 25 min" keeps counting
                 TimelineView(.everyMinute) { clock in day(Day.now(clock.date), color, page) }
             }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 26 } action: { _, value in short = value }
+            .onChange(of: store.batteryRequest) { _, _ in page.scrollTo("energy-top", anchor: .top) }
             // Keeps what it understood, and Add, above the keyboard
             .onChange(of: adding) { _, on in if on { showAdder(page, after: 0.35) } }
             .onChange(of: typed) { _, _ in if adding { showAdder(page, after: 0.05) } }
@@ -122,13 +158,14 @@ struct TodayView: View {
         .onAppear {
             motion.calm = calm
             motion.stepped = { e in Feel.step(e, store.data) }
-            motion.changed = { e in store.setEnergy(e) }
+            motion.changed = { e in if preview != nil { preview = e } }
             motion.set(store.data.energy)
         }
+        .onChange(of: store.data.energy) { _, e in if Int(motion.line.rounded()) != e { motion.set(e) } }
         .onChange(of: calm) { _, now in motion.calm = now }
         .fullScreenCover(item: $open) { b in
             switch b.kind {
-            case .read, .study: TimerView(block: b)
+            case .read, .study: EmptyView()
             case .workout: WorkoutView(session: Trainer.session(store.data, day: store.today), minutes: b.minutes)
             case .outside: OutsideView(block: b)
             }
@@ -140,7 +177,7 @@ struct TodayView: View {
             guard store.demo else { return }
             switch UserDefaults.standard.string(forKey: "open") {
             case "workout": open = store.blocks.first { $0.kind == .workout }
-            case "read": open = store.blocks.first { $0.kind == .read }
+            case "read": if let b = store.blocks.first(where: { $0.kind == .read }) { launch(b) }
             case "drag":
                 // Shows the quick-drag motion for the build check
                 try? await Task.sleep(for: .seconds(3))
@@ -252,7 +289,8 @@ struct TodayView: View {
         case .event(let e): title = e.title
         case .school: title = "School"
         }
-        return Button {
+        return HStack {
+        Button {
             withAnimation(calm ? nil : .smooth(duration: 0.35)) {
                 page.scrollTo("plan-" + row.id, anchor: .center)
             }
@@ -273,6 +311,13 @@ struct TodayView: View {
         .buttonStyle(Press())
         .accessibilityIdentifier("jump-to-next")
         .accessibilityHint("Scrolls to this item in your schedule")
+        if case .block(let b) = row.entry {
+            Button { launch(b, run: true) } label: {
+                Image(systemName: "play.fill").frame(width: 48, height: 48)
+            }.buttonStyle(Press()).glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Start " + title).accessibilityIdentifier("start-next")
+        }
+        }
     }
 
     /// Type a sentence and see what it becomes before you add it
@@ -337,7 +382,7 @@ struct TodayView: View {
         switch entry {
         case .block(let b):
             let done = store.isDone(b)
-            Button { open = b } label: {
+            Button { launch(b) } label: {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(b.title).font(.body.weight(.semibold)).strikethrough(done).opacity(done ? 0.55 : 1)
@@ -389,91 +434,6 @@ struct TodayView: View {
                 Button("Delete", role: .destructive) { withAnimation { store.remove(t) } }
             }
         }
-    }
-}
-
-// MARK: - Reading and study timer
-
-struct TimerView: View {
-    var block: Block
-    @EnvironmentObject private var store: Store
-    @Environment(\.dismiss) private var dismiss
-    @State private var ends: Date?
-    @State private var left = 0.0
-    @State private var finished = false
-    @State private var leaving = false
-    private var total: Double { Double(block.minutes * 60) }
-    private let beat = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        let color = energyColor(Double(store.data.energy))
-        VStack(alignment: .leading, spacing: 20) {
-            CloseButton {
-                // Time you already put in isn't thrown away without asking
-                if finished || total - left >= 30 { if ends != nil { startOrPause() }; leaving = true } else { close() }
-            }
-            Spacer()
-            Text(block.title).font(.title2.weight(.semibold))
-            Text(block.detail).foregroundStyle(Ink.soft)
-            let secs = Int(left.rounded(.up))
-            Text(String(format: "%d:%02d", secs / 60, secs % 60))
-                .font(.display(128, .medium).monospacedDigit())
-                .foregroundStyle(color)
-                .contentTransition(.numericText(countsDown: true))
-                .animation(.snappy(duration: 0.3), value: secs)
-                .minimumScaleFactor(0.6).lineLimit(1)
-            Meter(part: left / max(1, total), color: color, height: 26)
-            Spacer()
-            if finished {
-                Text("Time's up.").font(.title3.weight(.medium))
-                finishButtons
-            } else {
-                BigButton(ends == nil ? (left < total ? "Keep going" : "Start") : "Pause") { startOrPause() }
-                if ends == nil && total - left >= 30 { finishButtons }
-            }
-        }
-        .padding(.horizontal, Card.side).padding(.vertical, 22)
-        .background { Backdrop() }
-        .onAppear { left = total }
-        .alert("Save your time?", isPresented: $leaving) {
-            Button("Save \(count(spent, "minute"))") { complete() }
-            Button("Don't save", role: .destructive) { close() }
-            Button("Go back", role: .cancel) {}
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .onReceive(beat) { _ in
-            guard let ends else { return }
-            left = max(0, ends.timeIntervalSinceNow)
-            if left == 0 {
-                self.ends = nil; finished = true
-                UIApplication.shared.isIdleTimerDisabled = false
-                Feel.timerEnd(store.data)
-            }
-        }
-    }
-    /// Homework can be checked off right here
-    @ViewBuilder private var finishButtons: some View {
-        if block.kind == .study, let h = store.nextHomework {
-            BigButton("Check off \(h.title)") { store.toggle(h); complete() }
-            Button("Save time, not finished yet") { complete() }.foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44)
-        } else {
-            BigButton("Save time") { complete() }
-        }
-    }
-    private func startOrPause() {
-        if ends == nil {
-            ends = Date().addingTimeInterval(left)
-            if store.data.reminders { Reminders.timer(block.title, in: left) }
-        } else { ends = nil; Reminders.stopTimer() }
-        UIApplication.shared.isIdleTimerDisabled = ends != nil
-        Feel.tap(store.data)
-    }
-    private func close() { Reminders.stopTimer(); dismiss() }
-    private var spent: Int { max(1, Int(((total - left) / 60).rounded())) }
-    private func complete() {
-        let minutes = spent
-        store.finish(block.kind, minutes: minutes, xp: minutes * 2)
-        close()
     }
 }
 
@@ -534,6 +494,7 @@ struct OutsideView: View {
 // MARK: - Workout
 
 struct WorkoutView: View {
+    @State private var liveID = UUID()
     /// Kept as it was at the start, so a new day or a new energy can't change it halfway
     @State var session: Session
     var minutes: Int
@@ -570,8 +531,16 @@ struct WorkoutView: View {
         }
         .padding(.horizontal, Card.side).padding(.vertical, 22)
         .background { Backdrop() }
-        .onAppear { load(); UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear { load(); store.workoutActive = true; UIApplication.shared.isIdleTimerDisabled = true }
+        .task(id: done) {
+            guard !store.demo else { return }
+            await LiveDisplay.show(liveID, .init(title: over ? "Workout complete" : step.exercise.name, end: nil, detail: over ? "\(done) sets" : "Set \(set) of \(step.sets)", next: store.upcoming, timer: false))
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            store.workoutActive = false
+            Task { await store.syncFocus() }
+        }
         .onReceive(beat) { _ in
             guard let restEnds else { return }
             restLeft = max(0, restEnds.timeIntervalSinceNow)

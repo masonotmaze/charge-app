@@ -1,9 +1,11 @@
 import SwiftUI
 import PhotosUI
+import UserNotifications
 
 @main
 struct ChargeApp: App {
     @StateObject private var store = Store()
+    @StateObject private var route = MorningRoute()
     @StateObject private var calendar = PhoneCalendar()
     @StateObject private var health = Health()
     @Environment(\.scenePhase) private var phase
@@ -12,12 +14,21 @@ struct ChargeApp: App {
         WindowGroup {
             Root()
                 .environmentObject(store)
+                .environmentObject(route)
+                .onAppear {
+                    UNUserNotificationCenter.current().delegate = route
+                    ToggleChargeTimer.toggle = { id in
+                        guard store.data.focus?.id.uuidString == id else { return }
+                        store.toggleFocus()
+                        await store.syncFocus()
+                    }
+                }
                 .environmentObject(calendar)
                 .environmentObject(health)
                 .preferredColorScheme(.dark)
                 .fontDesign(.rounded)
                 .onChange(of: phase) { _, now in
-                    if now == .active { store.rollOver(); store.share(); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
+                    if now == .active { store.rollOver(); store.share(); Reminders.update(store.data); calendar.refresh(); Task { await health.refresh() } } else { store.saveNow() }
                 }
                 .onReceive(calendar.$events) { store.phoneEvents = $0 }
                 .task {
@@ -33,7 +44,10 @@ struct ChargeApp: App {
 
 struct Root: View {
     @EnvironmentObject private var store: Store
-    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
+    @State private var tab = min(4, max(0, UserDefaults.standard.integer(forKey: "tab")))
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @State private var compact = false
+    @State private var taps = 0
 
     @State private var opened: Set<Int> = []
     @State private var typing = false
@@ -63,12 +77,36 @@ struct Root: View {
         // A bar, not an inset: what scrolls behind the tabs fades out instead of showing through below them
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !typing {
-                // The bar itself reaches down to the edge of the screen, like every tab bar
-                GlassTabs(tab: $tab, color: UIColor(energyColor(Double(store.data.energy)))) { Feel.pick(store.data) }
+                VStack(spacing: 3) {
+                    if let clock = store.data.focus {
+                        TimelineView(.periodic(from: .now, by: 1)) { tick in
+                            FocusStrip(now: tick.date, clock: clock)
+                        }
+                    }
+                    GlassTabs(tab: $tab, color: UIColor(energyColor(Double(store.data.energy)))) {
+                        taps += 1; compact = false; Feel.pick(store.data)
+                    }
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .frame(height: 49)
-                    .transition(.opacity)
+                    .frame(height: compact ? 46 : 57)
+                    .animation(calm ? nil : .smooth(duration: 0.22), value: compact)
+                }
             }
+        }
+        .overlay {
+            if store.celebrating {
+                VStack {
+                    Mascot(energy: 100).frame(width: 110, height: 110)
+                    Text("Goal reached!").font(.headline)
+                }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
+                    .allowsHitTesting(false).transition(calm ? .opacity : .scale.combined(with: .opacity))
+                    .task { try? await Task.sleep(for: .seconds(1.5)); store.celebrating = false }
+            }
+        }.animation(calm ? nil : .spring, value: store.celebrating)
+        .modifier(LaunchFlow(tab: $tab, settings: $settings))
+        .task(id: taps) {
+            guard taps > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { compact = true }
         }
         .onChange(of: tab, initial: true) { _, now in
             opened.insert(now)
@@ -90,20 +128,19 @@ struct Root: View {
         case 1: WeekView()
         case 2: BetterView()
         case 3: ProgressTab(active: tab == 3)
-        case 4: HealthTab(active: tab == 4)
-        default: XPTab(active: tab == 5)
+        default: HealthTab(active: tab == 4)
         }
     }
 }
 
 /// The iPhone's own tab bar: Liquid Glass you can slide a finger along.
-/// SwiftUI's TabView hides everything after the fourth of six tabs behind More, the bar on its own shows them all.
+
 struct GlassTabs: UIViewRepresentable {
     @Binding var tab: Int
     var color: UIColor
     var picked: () -> Void
     static let items = [("Today", "battery.75percent"), ("Week", "calendar"), ("Better", "mountain.2"),
-                        ("Progress", "chart.bar"), ("Health", "heart"), ("XP", "trophy")]
+                        ("Progress", "chart.bar"), ("Health", "heart")]
 
     func makeUIView(context: Context) -> UITabBar {
         let bar = UITabBar()
@@ -126,7 +163,6 @@ struct GlassTabs: UIViewRepresentable {
         var now: GlassTabs
         init(_ now: GlassTabs) { self.now = now }
         func tabBar(_ bar: UITabBar, didSelect item: UITabBarItem) {
-            guard item.tag != now.tab else { return }
             now.picked()
             now.tab = item.tag
         }
@@ -157,6 +193,7 @@ struct Backdrop: View {
                         .blur(radius: store.data.background == "own" ? 9 : 0, opaque: true)
                 }
             }
+            .overlay { if store.data.background != "own" { MountainLight() } }
             // The light goes down with your battery
             .overlay(Color.black.opacity((store.data.background == "denali" ? 0.32 : 0.46) + 0.19 * Double(100 - store.data.energy) / 85))
             .animation(.easeOut(duration: 0.7), value: store.data.energy)
@@ -307,14 +344,17 @@ struct Meter: View {
 }
 
 struct BigButton: View {
+    @EnvironmentObject private var store: Store
     var title: String
     var action: () -> Void
     init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(title).font(.headline).foregroundStyle(Ink.dark).frame(maxWidth: .infinity).padding(.vertical, 8)
+            Text(title).font(.headline).foregroundStyle(Ink.dark).frame(maxWidth: .infinity, minHeight: 48).contentShape(Capsule())
         }
-        .buttonStyle(.glassProminent)
+        .buttonStyle(Press())
+        .frame(minHeight: 48)
+        .glassEffect(.regular.tint(energyColor(Double(store.data.energy))).interactive(), in: .capsule)
     }
 }
 
@@ -361,11 +401,15 @@ struct SettingsView: View {
                                 store.data.reminders = ok
                             }
                         }))
+                        if store.data.reminders {
+                            Toggle("8 AM check-in", isOn: Binding(get: { store.data.morning ?? true }, set: { store.data.morning = $0 }))
+                        }
                         Toggle("Sounds", isOn: $store.data.sound)
                         Toggle("Vibration", isOn: $store.data.haptics)
                     } footer: {
-                        Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "7:25 am to set your battery, 10 minutes before your events, when a task with a set time starts, and 8 pm the night before homework is due.")
+                        Text(denied ? "Notifications are off for Charge. Turn them on in the iPhone's Settings app." : "Optional morning check-in, event and task alerts, and homework reminders.")
                     }
+                    ReviewSettings()
                     ConnectSections()
                     Section { Text("Photos: National Park Service, public domain. Everything you enter stays on this iPhone.").font(.footnote).foregroundStyle(Ink.soft) }
                 }

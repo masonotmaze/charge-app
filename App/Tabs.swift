@@ -389,7 +389,10 @@ struct BetterView: View {
                     Button {
                         guard let i = store.data.goals.firstIndex(where: { $0.id == g.id }), g.now < g.target else { return }
                         withAnimation(.snappy) { store.data.goals[i].now += 1 }
-                        if g.now + 1 == g.target { Feel.success(store.data) } else { Feel.tap(store.data) }
+                        if g.now + 1 == g.target {
+                            Feel.success(store.data)
+                            store.celebrating = true
+                        } else { Feel.tap(store.data) }
                     } label: {
                         Image(systemName: g.now < g.target ? "plus" : "checkmark").font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(g.now < g.target ? .white : color)
@@ -490,6 +493,7 @@ struct GoalEditor: View {
 // MARK: - Progress
 
 struct ProgressTab: View {
+    @State private var rewards = false
     var active: Bool
     @EnvironmentObject private var store: Store
     @State private var grown = false
@@ -500,6 +504,22 @@ struct ProgressTab: View {
         Screen(title: "Progress") {
             VStack(alignment: .leading, spacing: 12) {
                 streak
+                Button { rewards = true } label: {
+                    VStack(spacing: 9) {
+                        HStack {
+                            Text("Level \(store.level.number)")
+                            Spacer()
+                            Text("\(store.data.xpByDay?[store.today] ?? 0) XP today")
+                            Image(systemName: "chevron.right")
+                        }.font(.headline)
+                        Meter(part: Double(store.level.into) / Double(store.level.size), color: energyColor(Double(store.data.energy)))
+                    }.padding(.vertical, 8).contentShape(Rectangle())
+                }.buttonStyle(Press()).accessibilityHint("See rewards and ranks")
+                .onAppear { if store.demo && UserDefaults.standard.string(forKey: "open") == "xp" { rewards = true } }
+                .sheet(isPresented: $rewards) {
+                    XPTab(active: true).background { Backdrop() }
+                        .overlay(alignment: .topTrailing) { CloseButton { rewards = false }.padding() }
+                }
                 Hairline()
                 fact("Longest streak", store.bestStreak == 1 ? "1 day" : "\(store.bestStreak) days")
                 Hairline()

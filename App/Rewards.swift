@@ -52,7 +52,7 @@ private struct Earns: ViewModifier {
                     .shadow(color: .black.opacity(0.5), radius: 4)
                     .fixedSize()
                     .keyframeAnimator(initialValue: Look(), trigger: times) { text, look in
-                        text.scaleEffect(look.scale).offset(y: calm ? -22 : look.rise).opacity(look.opacity)
+                        text.scaleEffect(look.scale).offset(x: calm ? 0 : max(0, -look.rise - 12) * 1.6, y: calm ? -22 : look.rise).opacity(look.opacity)
                     } keyframes: { _ in
                         KeyframeTrack(\.opacity) {
                             LinearKeyframe(1, duration: 0.12)
@@ -61,7 +61,7 @@ private struct Earns: ViewModifier {
                         }
                         KeyframeTrack(\.rise) {
                             MoveKeyframe(-8)
-                            CubicKeyframe(-40, duration: 1)
+                            CubicKeyframe(-64, duration: 1)
                         }
                         KeyframeTrack(\.scale) {
                             SpringKeyframe(1, duration: 0.4, spring: .bouncy)

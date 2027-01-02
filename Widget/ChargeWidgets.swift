@@ -1,3 +1,5 @@
+import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -6,6 +8,7 @@ struct ChargeWidgets: WidgetBundle {
     var body: some Widget {
         HomeWidget()
         LockWidget()
+        ChargeLive()
     }
 }
 
@@ -69,5 +72,50 @@ struct LockWidget: Widget {
         .configurationDisplayName("Done today")
         .description("Your battery and how much of your day is done.")
         .supportedFamilies([.accessoryRectangular])
+    }
+}
+
+struct ChargeLive: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: ChargeActivity.self) { context in
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(context.state.title).font(.headline)
+                    if !context.state.next.isEmpty { Text(context.state.next).font(.caption) }
+                }
+                Spacer()
+                status(context.state)
+                controls(context)
+            }.padding().activityBackgroundTint(.black).foregroundStyle(.white)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) { Text(context.state.title) }
+                DynamicIslandExpandedRegion(.trailing) { controls(context) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack { status(context.state); Spacer(); Text(context.state.next).font(.caption) }
+                }
+            } compactLeading: {
+                Image(systemName: context.state.timer ? "timer" : "dumbbell.fill")
+            } compactTrailing: {
+                if context.state.end != nil { status(context.state).frame(width: 54) }
+                else { Image(systemName: context.state.timer ? "pause.fill" : "figure.strengthtraining.traditional") }
+            } minimal: {
+                Image(systemName: context.state.timer ? "timer" : "dumbbell.fill")
+            }
+        }
+    }
+
+    @ViewBuilder private func status(_ state: ChargeActivity.ContentState) -> some View {
+        if let end = state.end {
+            Text(timerInterval: Date.distantPast...end, countsDown: true).monospacedDigit().multilineTextAlignment(.trailing)
+        } else { Text(state.detail).monospacedDigit() }
+    }
+
+    @ViewBuilder private func controls(_ context: ActivityViewContext<ChargeActivity>) -> some View {
+        if context.state.timer && !context.isStale {
+            Button(intent: ToggleChargeTimer(context.attributes.session)) {
+                Image(systemName: context.state.end == nil ? "play.fill" : "pause.fill")
+            }.accessibilityLabel(context.state.end == nil ? "Resume" : "Pause")
+        }
     }
 }

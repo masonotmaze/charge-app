@@ -1,6 +1,8 @@
 name: Build IPA
-# Started by hand only: Mac minutes count ten times against a private repository's free allowance.
+# Auto-test the 1.7 development branch. Other branches stay manual.
 on:
+  push:
+    branches: [codex/charge-17]
   workflow_dispatch:
     inputs:
       try: { description: Also take screenshots in the iPhone simulator, type: boolean, default: false }
@@ -11,7 +13,7 @@ permissions:
   checks: write # for the small copies of the screenshots
 jobs:
   buttons:
-    if: inputs.buttons
+    if: inputs.buttons || github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -34,7 +36,7 @@ jobs:
           done
           nohup bash -c 'while true; do if [ -e /tmp/charge-listen ]; then rm /tmp/charge-listen; sleep 1; afplay /tmp/robot-Fred.wav; fi; sleep 0.2; done' > /dev/null 2>&1 &
       - name: Press the buttons
-        env: { ONLY: "${{ inputs.only }}" }
+        env: { ONLY: "${{ inputs.only || (github.event_name == 'push' && 'Rules Buttons/Buttons/testTabs Buttons/Buttons/testBattery Buttons/Buttons/testTodayOverview Buttons/Buttons/testTicksGiveXP Buttons/Buttons/testReadingTimer Buttons/Buttons/testWorkout Buttons/Buttons/testSettings') || '' }}" }
         run: |
           PICK=(); for t in $ONLY; do PICK+=("-only-testing:$t"); done
           ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[67]' | grep -oE '[0-9A-F-]{36}')
@@ -50,6 +52,7 @@ jobs:
         run: |
           CHECK=$(jq -n --rawfile r results.txt --arg s "$GITHUB_SHA" '{name:"Buttons",head_sha:$s,status:"completed",conclusion:"neutral",output:{title:"Buttons",summary:$r[0:60000]}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
           for f in /tmp/charge-shots/*.png; do
+            [ -f "$f" ] || continue
             sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out small.jpg > /dev/null
             jq -n --rawfile r results.txt --arg n "$(basename "$f" .png)" --rawfile b <(base64 -i small.jpg | tr -d '\n') '{output:{title:"Buttons",summary:$r[0:60000],annotations:[{path:"App/App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > note.json
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK" --input note.json --jq .output.annotations_count || echo "$f was too big"
@@ -65,6 +68,8 @@ jobs:
         with: { name: Charge-unsigned-ipa, path: build/Charge.ipa, if-no-files-found: error, retention-days: 7 }
       - uses: actions/upload-artifact@v4
         with: { name: Charge-with-Apple-Health-unsigned-ipa, path: build/Charge-health.ipa, if-no-files-found: error, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: Charge-widgets-unsigned-ipa, path: build/Charge-widgets.ipa, if-no-files-found: error, retention-days: 7 }
       - name: Screenshots in the simulator
         if: inputs.try
         run: |
@@ -86,7 +91,7 @@ jobs:
           shot better -tab 2
           shot progress -tab 3
           shot health -tab 4
-          shot xp -tab 5
+          shot xp -tab 3 -open xp
           for e in pushup squat curl row split bridge crunch jacks; do shot move-$e -open workout -exercise $e; done
           shot timer -open read
           shot new-event -tab 1 -open event
@@ -124,6 +129,7 @@ jobs:
         run: |
           CHECK=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=Screens -f head_sha="$GITHUB_SHA" -f status=completed -f conclusion=neutral -f 'output[title]=Screenshots' -f 'output[summary]=Small copies, as base64' --jq .id)
           for f in build/shots/*.png; do
+            [ -f "$f" ] || continue
             n=$(basename "$f" .png); case $n in move-*|warmup) continue;; esac
             sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out build/small.jpg > /dev/null
             jq -n --arg n "$n" --rawfile b <(base64 -i build/small.jpg | tr -d '\n') '{output:{title:"Screenshots",summary:"Small copies, as base64",annotations:[{path:"App/App.swift",start_line:1,end_line:1,annotation_level:"notice",title:$n,message:$b}]}}' > build/note.json

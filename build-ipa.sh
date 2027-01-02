@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds Charge.ipa, unsigned: sign it with your own certificate. Needs a Mac with Xcode 26 or newer (GitHub's have it).
-#   ./build-ipa.sh        the IPA for a real iPhone, a second one that asks its signer for Apple Health, and a third with the widgets as well
-#   ./build-ipa.sh sim    Charge.app for the simulator
+#   bash build-ipa.sh        the IPA for a real iPhone, a second one that asks its signer for Apple Health, and a third with the widgets as well
+#   bash build-ipa.sh sim    Charge.app for the simulator
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = sim ]; then SDK=iphonesimulator; TARGET=arm64-apple-ios26.0-simulator; OUT=build/sim; else SDK=iphoneos; TARGET=arm64-apple-ios26.0; OUT=build/Payload; fi
@@ -32,7 +32,7 @@ finish "$APP/Info.plist"
 
 # The widgets are a program of their own inside the app. Its version has to match the app's.
 EXT=build/ChargeWidgets.appex; rm -rf "$EXT"; mkdir -p "$EXT"
-compile -module-name ChargeWidgets -application-extension -Xlinker -e -Xlinker _NSExtensionMain Widget/*.swift App/Glance.swift App/Style.swift -o "$EXT/ChargeWidgets"
+compile -module-name ChargeWidgets -application-extension -Xlinker -e -Xlinker _NSExtensionMain Widget/*.swift App/Live.swift App/Glance.swift App/Style.swift -o "$EXT/ChargeWidgets"
 cp Widget/Info.plist Assets/*.ttf "$EXT/"
 for k in CFBundleShortVersionString CFBundleVersion; do /usr/libexec/PlistBuddy -c "Set :$k $(/usr/libexec/PlistBuddy -c "Print :$k" App/Info.plist)" "$EXT/Info.plist"; done
 xcrun actool Widget/Themes.xcassets --compile "$EXT" --platform $SDK --minimum-deployment-target 26.0 --target-device iphone --output-partial-info-plist build/themes.plist > build/actool.log

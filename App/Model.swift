@@ -152,14 +152,19 @@ struct SavedData: Codable {
     var reminders = false
     var background = "denali"
     /// The picture behind the Home Screen widgets
+    var autoRecap: Bool?
+    var recapWeek: Int?
+    var morning: Bool?
+    var readingTimes: [Int: Int]?
+    var focus: FocusClock?
     var widgetTheme: String? = nil
 }
 
 // MARK: - The plan for one day
 
-enum BlockKind: String { case read, study, workout, outside }
+enum BlockKind: String, Codable { case read, study, workout, outside }
 
-struct Block: Identifiable, Equatable {
+struct Block: Identifiable, Equatable, Codable {
     var kind: BlockKind
     var title: String
     var detail: String
@@ -213,8 +218,18 @@ struct Notice: Identifiable {
 
 @MainActor
 final class Store: ObservableObject {
+    @Published var batteryRequest = 0
+    private(set) var newInstall = false
+    @Published var showFocus = false
+    @Published var workoutActive = false
+    @Published var celebrating = false
+    @Published var restoring = false
+    private var replacing = false
+    private var protectedFile = false
+    private var backupDay: Int?
     @Published var data: SavedData {
         didSet {
+            if replacing { return }
             let gained = data.xp - oldValue.xp
             if gained != 0 {
                 data.xpByDay = (data.xpByDay ?? [:]).merging([today: gained], uniquingKeysWith: +)
@@ -248,10 +263,16 @@ final class Store: ObservableObject {
                 data = old
             } else {
                 // Keep a file that can't be read instead of writing over it.
-                try? FileManager.default.moveItem(at: file, to: folder.appending(path: "charge-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+                do {
+                    try FileManager.default.moveItem(at: file, to: folder.appending(path: "charge-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+                } catch { protectedFile = true }
+                restoring = true
                 data = SavedData()
             }
         } else {
+            protectedFile = FileManager.default.fileExists(atPath: file.path)
+            newInstall = !protectedFile
+            restoring = protectedFile
             data = SavedData()
         }
         rollOver()
@@ -270,9 +291,33 @@ final class Store: ObservableObject {
         pending?.cancel()
         share()
         guard !demo, let raw = try? JSONEncoder().encode(data) else { return }
-        try? raw.write(to: file, options: .atomic)
+        guard !protectedFile else { return }
+        do {
+            if backupDay != today, !restoring, FileManager.default.fileExists(atPath: file.path) {
+                do { try Backup.rotate(file, day: today) } catch { say("Automatic backup unavailable.") }
+                backupDay = today
+            }
+            try raw.write(to: file, options: .atomic)
+        } catch { say("Couldn’t save changes. Check iPhone storage."); return }
         Reminders.update(data)
     }
+    func restore(_ raw: Data) throws {
+        guard !protectedFile, !demo else { throw CocoaError(.fileWriteNoPermission) }
+        var replacement = try Backup.decode(raw)
+        replacement.focus = nil
+        replacement.reminders = data.reminders
+        let current = try JSONEncoder().encode(data)
+        if !restoring { try current.write(to: Backup.previous, options: .atomic) }
+        try JSONEncoder().encode(replacement).write(to: file, options: .atomic)
+        replacing = true
+        data = replacement
+        replacing = false
+        notice = nil; leveled = nil; restoring = false
+        Reminders.stopTimer()
+        Task { await syncFocus() }
+        rollOver(); saveNow()
+    }
+
     func say(_ text: String, undo: (@MainActor (Store) -> Void)? = nil) { notice = Notice(text: text, undo: undo) }
 
     // MARK: Energy
@@ -561,6 +606,11 @@ final class Store: ObservableObject {
 
     func finish(_ kind: BlockKind, minutes: Int, xp: Int) {
         var d = data
+        if kind == .read {
+            var times = d.readingTimes ?? [:]
+            times[today] = Day.minute(Date())
+            d.readingTimes = times
+        }
         d.finished[today, default: []].insert(kind.rawValue)
         d.minutesByDay[today, default: 0] += minutes
         d.xp += xp
@@ -682,6 +732,17 @@ enum Reminders {
         }
         return Array(list.filter { ($0.day, $0.minute) > (day, minute) }.sorted { ($0.day, $0.minute) < ($1.day, $1.minute) }.prefix(60))
     }
+    static func morningNote(_ data: SavedData, day: Int) -> Note? {
+        guard data.morning != false else { return nil }
+        let logged = data.energyByDay[day] != nil
+        if logged, data.finished[day]?.isEmpty == false { return nil }
+        let streak = [day - 1, day - 2].contains { data.finished[$0]?.isEmpty == false }
+        return Note(id: logged ? "morning.read" : "morning.energy",
+                    title: logged ? "Time for a few pages?" : "How are you feeling today?",
+                    body: logged ? (streak ? "Keep your streak going with a little reading." : "Start with a short read.") : "Set your energy to plan your day.",
+                    day: day, minute: 480)
+    }
+
     /// Runs every time the data is saved
     static func update(_ data: SavedData) {
         let center = UNUserNotificationCenter.current()
@@ -689,8 +750,18 @@ enum Reminders {
         center.getPendingNotificationRequests { old in
             center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier).filter { $0 != "timer" })
             guard data.reminders else { return }
-            add("battery", "Set your battery", "How much have you got today?", DateComponents(hour: 7, minute: 25), repeats: true)
-            for n in notes(data, day: Day.today, minute: Day.minute(Date())) {
+            let today = Day.today, minute = Day.minute(Date())
+            var pending = notes(data, day: today, minute: minute)
+            if data.morning != false {
+                for offset in 0...13 where offset > 0 || minute < 480 {
+                    if let note = morningNote(data, day: today + offset) {
+                        var item = note
+                        item.id += ".\(item.day)"
+                        pending.append(item)
+                    }
+                }
+            }
+            for n in pending.sorted(by: { ($0.day, $0.minute) < ($1.day, $1.minute) }).prefix(63) {
                 var when = Calendar.current.dateComponents([.year, .month, .day], from: Day.date(n.day))
                 when.hour = n.minute / 60; when.minute = n.minute % 60
                 add(n.id, n.title, n.body, when, repeats: false)

@@ -11,10 +11,10 @@ enum Feel {
     private static var lastTick = 0.0
     /// Wakes the motor so the first tick isn't late
     static func ready(_ d: SavedData) { if d.haptics { tick.prepare(); bump.prepare() } }
-    /// One tick per percent, firmer on every ten and at both ends. A quick swipe skips some, so they stay separate ticks.
+    /// One tick per percent, firmer at the four labels. A quick swipe skips some, so they stay separate ticks.
     static func step(_ value: Int, _ d: SavedData) {
         guard d.haptics else { return }
-        let mark = value % 10 == 0 || value == 15
+        let mark = [15, 50, 75, 100].contains(value)
         let now = CACurrentMediaTime()
         guard mark || now - lastTick > 0.03 else { return }
         lastTick = now
@@ -91,7 +91,6 @@ final class EnergyMotion: ObservableObject {
         before = now
 
         if abs(line - fill) < 1.5, held { caught = true }
-        fill = calm || caught || abs(line - fill) < 0.05 ? line : fill + (line - fill) * (1 - exp(-dt * 16))
 
         // The number always rests on a whole percent, also while a finger holds the bar between two
         let goal = line.rounded()
@@ -107,6 +106,8 @@ final class EnergyMotion: ObservableObject {
             shown = next
         }
 
+        // One displayed position drives the fill, digits, milestones and mascot.
+        fill = shown
         let whole = Int(fill.rounded())
         if whole != lastStep {
             lastStep = whole
@@ -114,7 +115,7 @@ final class EnergyMotion: ObservableObject {
         }
         let target = Int(goal)
         if byHand, target != lastSent, now - sentAt > 0.1 { lastSent = target; sentAt = now; changed(target) }
-        if fill == line, shown == goal, !held, !byHand || target == lastSent { stop() }
+        if shown == goal, !held, !byHand || target == lastSent { stop() }
     }
 }
 
@@ -155,7 +156,7 @@ struct RollingNumber: View {
             .id(motion.speed == 0)
             .transition(.identity)
             .frame(width: cell * 3 + spare * 2, height: height + spare * 2)
-            .blur(radius: min(4, speed * 0.03))
+            .blur(radius: min(1.2, speed * 0.009))
             .padding(-spare)
             .frame(width: cell * (2 + third), height: height, alignment: .leading)
             Text("%").font(.display(size * 0.38, .medium)).alignmentGuide(.bottom) { $0[.lastTextBaseline] }
@@ -195,7 +196,7 @@ struct MovingMascot: View {
     @ObservedObject var motion: EnergyMotion
     var body: some View {
         // A stable footprint keeps the slider still at 100%.
-        Mascot(energy: motion.shown).frame(width: 86)
+        Mascot(energy: motion.shown).frame(width: 74)
     }
 }
 
@@ -242,7 +243,7 @@ struct BatteryControl: View {
                                 // A tap. This isn't called when scrolling took the touch away.
                                 guard grab == nil, abs(g.translation.width) < 4, abs(g.translation.height) < 10 else { return }
                                 let at = (g.location.x - inset) / full * 100
-                                if abs(at - motion.line) >= 14 { motion.move(to: at.rounded()) }
+                                motion.move(to: at.rounded())
                                 done()
                             }
                     )

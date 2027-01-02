@@ -29,7 +29,7 @@ final class Buttons: XCTestCase {
 
     func testTabs() {
         start()
-        for name in ["Week", "Better", "Progress", "Health", "XP"] {
+        for name in ["Week", "Better", "Progress", "Health"] {
             tab(name); sees(text(name), name)
             sleep(1); shot("tab-\(name)")
             app.swipeUp(); sleep(1); shot("tab-\(name)-lower")
@@ -107,12 +107,17 @@ final class Buttons: XCTestCase {
         app.buttons["Close"].tap(); gone(app.buttons["Start"], "timer")
         button("Read").tap(); app.buttons["Start"].tap()
         sees(app.buttons["Pause"], "Pause")
+        app.buttons["Minimize timer"].tap()
+        tab("Week")
+        button("Open timer").tap()
+        sees(app.buttons["Pause"], "still running")
         sleep(32)
         app.buttons["Close"].tap(); sees(app.alerts.firstMatch, "question before leaving")
         shot("timer-leave")
         app.alerts.buttons["Go back"].tap()
-        sees(app.buttons["Keep going"], "Keep going"); shot("timer-paused")
+        sees(app.buttons["Resume"], "Resume"); shot("timer-paused")
         app.buttons["Save time"].tap()
+        tab("Today")
         sees(like("Done"), "reading marked done")
         sleep(1); shot("today-read-done")
     }
@@ -181,9 +186,9 @@ final class Buttons: XCTestCase {
     func testTicksGiveXP() {
         start("-energy", "100")
         let bag = button("Pack gym bag"); reach(bag); bag.tap()
-        tab("XP"); sees(like("55 XP"), "10 more XP")
+        tab("Progress"); sees(like("55 XP"), "10 more XP")
         tab("Today"); bag.tap()
-        tab("XP"); sees(like("45 XP"), "XP taken back")
+        tab("Progress"); sees(like("45 XP"), "XP taken back")
     }
 
     func testWeekAdds() {

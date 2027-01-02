@@ -5,6 +5,38 @@ import SwiftUI
 /// The planning rules, without the screen
 @MainActor
 final class Rules: XCTestCase {
+    func testWeeklyHistory() {
+        var d = SavedData()
+        let last = WeekReport(d, today: t).end
+        XCTAssertEqual(Day.weekday(last), 1)
+        d.energyByDay = [last: 85, last-4: 25, last-7: 90]
+        let week = WeekReport(d, today: t)
+        XCTAssertEqual(week.average, 55)
+        XCTAssertEqual(week.high, last)
+        XCTAssertEqual(week.low, last-4)
+        d.energyByDay = [t-7: 30, t-14: 60]
+        XCTAssertNil(WeekReport.suggestion(d, today: t))
+        d.energyByDay[t-21] = 90
+        XCTAssertEqual(WeekReport.suggestion(d, today: t), 60)
+    }
+
+    func testTimerBackupAndMorning() throws {
+        var d = SavedData()
+        XCTAssertEqual(Reminders.morningNote(d, day: t)?.minute, 480)
+        d.energyByDay[t] = 55
+        XCTAssertEqual(Reminders.morningNote(d, day: t)?.id, "morning.read")
+        let start = Date()
+        var clock = FocusClock(block: Block(kind: .read, title: "Read", detail: "", minutes: 5), remaining: 300)
+        clock.toggle(start)
+        d.focus = clock
+        let restored = try Backup.decode(JSONEncoder().encode(d))
+        XCTAssertEqual(restored.focus?.left(start.addingTimeInterval(17)), 283)
+        clock.toggle(start.addingTimeInterval(23))
+        XCTAssertEqual(clock.left(start.addingTimeInterval(90)), 277)
+        d.energy = -1
+        XCTAssertThrowsError(try Backup.decode(JSONEncoder().encode(d)))
+    }
+
     private var t: Int { Day.today }
 
     private func store(_ energy: Int = 72, _ change: (inout SavedData) -> Void = { _ in }) -> Store {

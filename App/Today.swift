@@ -162,11 +162,16 @@ struct TodayView: View {
         // The first thing that isn't over or done
         let next = slots.flatMap(\.rows).filter { $0.start != nil && !$0.done && $0.end > now }
             .min { ($0.start ?? Self.whenever) < ($1.start ?? Self.whenever) }
+        // If there is no future timed item, offer a flexible task instead, not an all-day event.
+        let focus = next ?? slots.lazy.flatMap(\.rows).first { row in
+            guard row.start == nil && !row.done else { return false }
+            switch row.entry { case .block, .todo: return true; case .school, .event: return false }
+        }
         return VStack(alignment: .leading, spacing: 14) {
             Heading(text: "Your day", side: Day.length(total))
             completion(color)
-            if let next, let start = next.start {
-                focusRow(next, start: start, now: now, color: color, page: page)
+            if let focus {
+                focusRow(focus, now: now, color: color, page: page)
             }
             adder(color)
             if store.isBehind(at: now) {
@@ -237,14 +242,18 @@ struct TodayView: View {
         let count = blocks.count + tasks.count
         let finished = blocks.filter(store.isDone).count + tasks.filter { $0.doneOn != nil }.count
         return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Plan progress").font(.subheadline.weight(.medium))
+                Spacer(minLength: 8)
+                Text("\(finished) of \(count) done").font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(Ink.soft).contentTransition(.numericText())
+                    .accessibilityIdentifier("day-completion")
+            }
             Meter(part: Double(finished) / Double(max(1, count)), color: color, height: 6)
-            Text("\(finished) of \(count) done").font(.subheadline.weight(.medium).monospacedDigit())
-                .foregroundStyle(Ink.soft).contentTransition(.numericText())
-                .accessibilityIdentifier("day-completion")
         }
     }
 
-    private func focusRow(_ row: Row, start: Int, now: Int, color: Color, page: ScrollViewProxy) -> some View {
+    private func focusRow(_ row: Row, now: Int, color: Color, page: ScrollViewProxy) -> some View {
         let title: String
         switch row.entry {
         case .block(let b): title = b.title
@@ -252,22 +261,30 @@ struct TodayView: View {
         case .event(let e): title = e.title
         case .school: title = "School"
         }
+        let timing = row.start.map { start in
+            start <= now ? "Happening now" : "Up next · " + Day.clock(start)
+        } ?? "Next · Any time"
+        let detail: String? = row.start.map { start in
+            start > now ? "In " + Day.length(start - now) : "Started at " + Day.clock(start)
+        }
         return Button {
             withAnimation(calm ? nil : .smooth(duration: 0.35)) {
                 page.scrollTo("plan-" + row.id, anchor: .center)
             }
         } label: {
             HStack(spacing: 12) {
-                Capsule().fill(color).frame(width: 4, height: 38)
+                Capsule().fill(color).frame(width: 4, height: 48)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(start <= now ? "Happening now" : "Up next · " + Day.clock(start))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                    Text(timing).font(.subheadline.weight(.semibold)).foregroundStyle(color)
                     Text(title).font(.headline).multilineTextAlignment(.leading)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(Ink.soft) }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.down").foregroundStyle(color).accessibilityHidden(true)
             }
-            .padding(12).background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
+            .padding(12)
+            .background { RoundedRectangle(cornerRadius: 15).fill(Ink.dark.opacity(0.58)) }
+            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(color.opacity(0.42), lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())

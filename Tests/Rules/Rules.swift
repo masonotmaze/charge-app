@@ -218,6 +218,20 @@ final class Rules: XCTestCase {
         XCTAssertFalse(s.glance.isToday(Day.date(t + 1)), "Yesterday's day shows in the morning")
     }
 
+    func testWidgetCompletion() {
+        var g = Glance.example
+        g.done = 1; g.total = 4
+        XCTAssertEqual(g.completedFraction, 0.25, accuracy: 0.001)
+        XCTAssertEqual(g.completionText, "1 of 4 done")
+        g.done = 7
+        XCTAssertEqual(g.completedFraction, 1)
+        g.done = -1
+        XCTAssertEqual(g.completedFraction, 0)
+        g.total = 0; g.done = 0
+        XCTAssertEqual(g.completedFraction, 0)
+        XCTAssertEqual(g.completionText, "No tasks planned")
+    }
+
     /// Pictures of every widget and theme, in /tmp/charge-shots
     func testWidgetPictures() throws {
         var g = Glance.example
@@ -229,12 +243,15 @@ final class Rules: XCTestCase {
                 SmallGlance(glance: g, now: now).padding(16).frame(width: 158, height: 158).background { ThemeArt(theme: theme.rawValue) }.clipShape(.rect(cornerRadius: 24))
             }
         }
-        var old = g, done = g
+        var old = g, done = g, empty = g, long = g
         old.day = Day.date(t - 1)
         done.items = []; done.done = 4; done.energy = 100
+        empty.items = []; empty.done = 0; empty.total = 0
+        long.items[0].title = "Finish the science presentation and hand it in"
         let all = VStack(spacing: 20) {
             ForEach(Theme.allCases, id: \.self) { home($0, g) }
             home(.mountains, old); home(.winter, done); home(.beach, nil)
+            home(.mall, empty); home(.home, long)
             HStack(spacing: 16) { ForEach([15, 28, 32, 36, 40, 59, 80, 100], id: \.self) { Mascot(energy: $0).frame(width: 60) } }
             HStack(spacing: 20) { ForEach(Array([g, old, nil].enumerated()), id: \.offset) { LockGlance(glance: $1, now: now).frame(width: 160, height: 72) } }
         }

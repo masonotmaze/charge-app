@@ -492,6 +492,7 @@ struct GoalEditor: View {
 struct ProgressTab: View {
     var active: Bool
     @EnvironmentObject private var store: Store
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var grown = false
     @State private var touched: Date?
     private var days: [Int] { Array((store.today - 13)...store.today) }
@@ -516,6 +517,7 @@ struct ProgressTab: View {
                 }
             }
             .panel()
+            energyCheckIns
             keptUp
 
             VStack(alignment: .leading, spacing: 12) {
@@ -567,6 +569,45 @@ struct ProgressTab: View {
             if on { withAnimation(.smooth(duration: 0.8)) { grown = true } } else { grown = false }
         }
     }
+    /// A short, readable history of self-reported energy. Missing data is never treated as low energy.
+    private var energyCheckIns: some View {
+        let logged = days.filter { store.data.energyByDay[$0] != nil }.count
+        let columns = typeSize.isAccessibilitySize ? 3 : 7
+        return VStack(alignment: .leading, spacing: 12) {
+            Heading(text: "Energy check-ins", side: "\(logged) of 14 days")
+            ForEach(Array(stride(from: 0, to: days.count, by: columns)), id: \.self) { start in
+                HStack(spacing: 4) {
+                    ForEach(Array(days.dropFirst(start).prefix(columns)), id: \.self) { day in
+                        energyDay(day)
+                    }
+                }
+            }
+            Text("Your last 14 days. A dash means no battery recorded, not low energy.")
+                .font(.footnote).foregroundStyle(Ink.soft)
+        }
+        .panel()
+        .accessibilityIdentifier("energy-check-ins")
+    }
+
+    private func energyDay(_ day: Int) -> some View {
+        let energy = store.data.energyByDay[day]
+        let today = day == store.today
+        return VStack(spacing: 4) {
+            Text(Day.date(day).formatted(.dateTime.weekday(.narrow)))
+                .font(.caption2.weight(today ? .bold : .medium)).foregroundStyle(today ? .white : Ink.soft)
+            Text(energy.map { "\($0)%" } ?? "–")
+                .font(.system(.caption2, design: .rounded).weight(.semibold).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .foregroundStyle(energy == nil ? Ink.soft : Ink.dark)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background { RoundedRectangle(cornerRadius: 7).fill(energy.map { energyColor(Double($0)) } ?? .white.opacity(0.11)) }
+                .overlay { if today { RoundedRectangle(cornerRadius: 7).strokeBorder(.white, lineWidth: 1.5) } }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Day.short(day) + (energy.map { ", battery \($0) percent" } ?? ", not recorded"))
+    }
+
     /// The number that brings you back, and the week behind it
     private var streak: some View {
         let color = energyColor(Double(store.data.energy))

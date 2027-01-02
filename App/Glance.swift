@@ -26,6 +26,8 @@ struct Glance: Codable, Equatable {
     var theme: String
 
     func isToday(_ now: Date) -> Bool { Calendar.current.isDate(day, inSameDayAs: now) }
+    var completedFraction: Double { total > 0 ? min(1, max(0, Double(done) / Double(total))) : 0 }
+    var completionText: String { total > 0 ? "\(done) of \(total) done" : "No tasks planned" }
     /// What isn't over yet
     func ahead(_ now: Date) -> [Item] {
         let m = Self.minute(now)
@@ -159,13 +161,13 @@ private struct SmallBattery: View {
     var body: some View {
         HStack(spacing: 4) {
             GeometryReader { g in
-                RoundedRectangle(cornerRadius: 7).fill(energyColor(Double(energy))).frame(width: g.size.width * Double(energy) / 100)
+                RoundedRectangle(cornerRadius: 5).fill(energyColor(Double(energy))).frame(width: g.size.width * Double(min(100, max(0, energy))) / 100)
             }
-            .padding(3)
-            .background { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.3), lineWidth: 1) }
-            Capsule().fill(.white.opacity(0.45)).frame(width: 3, height: 12)
+            .padding(2)
+            .background { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.46), lineWidth: 1) }
+            Capsule().fill(.white.opacity(0.55)).frame(width: 3, height: 8)
         }
-        .frame(height: 32)
+        .frame(height: 18)
         .accessibilityHidden(true)
     }
 }
@@ -212,9 +214,13 @@ struct SmallGlance: View {
                 Spacer(minLength: 6)
                 SmallBattery(energy: glance.energy)
                 Spacer(minLength: 6)
-                Text(next.map { "Next, " + (soon($0, now) ?? $0.when.lowercased()) } ?? "\(glance.done) of \(glance.total) done")
-                    .font(.display(12, .medium)).foregroundStyle(Ink.soft)
-                Text(next?.title ?? (glance.done == glance.total ? "All done" : "Nothing else planned")).font(.display(15))
+                Text(next.map { "NEXT · " + (soon($0, now) ?? $0.when) } ?? "PLAN PROGRESS")
+                    .font(.display(11, .semibold)).foregroundStyle(energyColor(Double(glance.energy)))
+                Text(next?.title ?? (glance.total == 0 ? "No tasks planned" : glance.done == glance.total ? "All done" : "Nothing upcoming"))
+                    .font(.display(16)).lineLimit(2).minimumScaleFactor(0.78)
+                if next == nil && glance.total > 0 {
+                    Text(glance.completionText).font(.display(11, .medium)).foregroundStyle(Ink.soft)
+                }
             } else {
                 SetBattery(known: glance != nil)
             }
@@ -237,6 +243,8 @@ struct MediumGlance: View {
                     Percent(energy: glance.energy, size: 40)
                     Spacer(minLength: 4)
                     SmallBattery(energy: glance.energy)
+                    Text(glance.completionText).font(.display(11, .medium)).foregroundStyle(Ink.soft)
+                        .lineLimit(1).minimumScaleFactor(0.75).padding(.top, 4)
                 }
                 .frame(width: 118)
                 day(glance)
@@ -251,7 +259,7 @@ struct MediumGlance: View {
         let rows = Array(glance.ahead(now).prefix(3))
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Your day").font(.display(14))
+                Text("Up next").font(.display(14))
                 Spacer(minLength: 6)
                 Text(glance.length).font(.display(12, .medium)).foregroundStyle(Ink.soft)
             }
@@ -263,15 +271,16 @@ struct MediumGlance: View {
                     Text(item.when).font(.display(13, first ? .semibold : .medium)).minimumScaleFactor(0.7).frame(width: 40, alignment: .leading)
                         .foregroundStyle(first ? energyColor(Double(glance.energy)) : Ink.soft)
                     Text(item.title).font(.display(14, first ? .semibold : .medium)).foregroundStyle(first ? energyColor(Double(glance.energy)) : .white)
+                        .minimumScaleFactor(0.8).layoutPriority(1)
                     Spacer(minLength: 4)
-                    Text((first ? soon(item, now) : nil) ?? item.side).font(.display(12, .medium)).layoutPriority(1)
+                    Text((first ? soon(item, now) : nil) ?? item.side).font(.display(11, .medium)).minimumScaleFactor(0.75)
                         .foregroundStyle(first ? energyColor(Double(glance.energy)) : Ink.soft)
                 }
                 .frame(maxHeight: 32)
             }
             if rows.isEmpty {
                 Rectangle().fill(Ink.line).frame(height: 0.5)
-                Text(glance.done == glance.total ? "All done. The rest of the day is yours." : "\(glance.done) of \(glance.total) done. Nothing else has a time.")
+                Text(glance.total == 0 ? "No tasks planned." : glance.done == glance.total ? "All done. The rest of the day is yours." : "\(glance.completionText). Nothing else upcoming.")
                     .font(.display(14, .medium)).lineLimit(3).padding(.top, 8)
             }
             Spacer(minLength: 0)
@@ -305,11 +314,11 @@ struct LockGlance: View {
                     Mascot(energy: Double(glance.energy)).frame(width: 27)
                     Text(verbatim: "\(glance.energy)%").font(.display(22)).contentTransition(.numericText(value: Double(glance.energy)))
                     Spacer(minLength: 4)
-                    Text("\(glance.done) of \(glance.total) done").font(.display(13))
+                    Text(glance.completionText).font(.display(13))
                 }
                 Capsule().fill(.white.opacity(0.25)).frame(height: 7)
                     .overlay(alignment: .leading) {
-                        GeometryReader { g in Capsule().fill(.white).frame(width: g.size.width * Double(glance.done) / Double(max(1, glance.total))) }
+                        GeometryReader { g in Capsule().fill(.white).frame(width: g.size.width * glance.completedFraction) }
                     }
                     .accessibilityHidden(true)
             } else {

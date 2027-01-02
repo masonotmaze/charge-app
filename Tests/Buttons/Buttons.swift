@@ -178,6 +178,14 @@ final class Buttons: XCTestCase {
         shot("today-progress")
     }
 
+    func testEnergyCheckIns() {
+        start("-energy", "59")
+        tab("Progress")
+        let history = text("Energy check-ins"); reach(history); sees(history, "two-week energy history")
+        sees(like("of 14 days"), "logged day count")
+        shot("energy-check-ins")
+    }
+
     func testTicksGiveXP() {
         start("-energy", "100")
         let bag = button("Pack gym bag"); reach(bag); bag.tap()

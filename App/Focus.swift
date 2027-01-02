@@ -132,7 +132,7 @@ struct TimerView: View {
                     Meter(part: left / max(1, clock.total), color: color, height: 6)
                     if finished { Text("Time’s up · \(count(spent, "minute")) complete") }
                     else if let end = clock.end { Text("Finish at \(end.formatted(date: .omitted, time: .shortened))") }
-                    else if left < clock.total { Text("Paused · \(Int((clock.total - left) / 60)) min complete") }
+                    else if left < clock.total { Text(clock.total - left < 60 ? "Paused · \(Int(clock.total - left)) sec complete" : "Paused · \(Int((clock.total - left) / 60)) min complete") }
                     else { Text("\(clock.block.minutes) min session") }
                 }.multilineTextAlignment(.center)
                 Spacer()

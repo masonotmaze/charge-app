@@ -5,6 +5,19 @@ import SwiftUI
 /// The planning rules, without the screen
 @MainActor
 final class Rules: XCTestCase {
+    func testPreviousSaveWithoutNewKeys() throws {
+        var old = SavedData()
+        old.xp = 512
+        old.energyByDay[t-1] = 44
+        let raw = try JSONEncoder().encode(old)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        for key in ["autoRecap", "recapWeek", "morning", "focus", "readingTimes"] { XCTAssertNil(json[key]) }
+        let decoded = try Backup.decode(raw)
+        XCTAssertEqual(decoded.xp, 512)
+        XCTAssertEqual(decoded.energyByDay[t-1], 44)
+        XCTAssertNil(decoded.focus)
+    }
+
     func testWeeklyHistory() {
         var d = SavedData()
         let last = WeekReport(d, today: t).end
@@ -25,6 +38,10 @@ final class Rules: XCTestCase {
         XCTAssertEqual(Reminders.morningNote(d, day: t)?.minute, 480)
         d.energyByDay[t] = 55
         XCTAssertEqual(Reminders.morningNote(d, day: t)?.id, "morning.read")
+        d.finished[t] = ["read"]
+        XCTAssertNil(Reminders.morningNote(d, day: t))
+        d.morning = false
+        XCTAssertNil(Reminders.morningNote(d, day: t+1))
         let start = Date()
         var clock = FocusClock(block: Block(kind: .read, title: "Read", detail: "", minutes: 5), remaining: 300)
         clock.toggle(start)

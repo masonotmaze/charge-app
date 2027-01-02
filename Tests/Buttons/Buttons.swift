@@ -81,7 +81,11 @@ final class Buttons: XCTestCase {
         flip(last); XCTAssertTrue(on(last), "The last rest day went off")
         flip(other); XCTAssertTrue(on(other), "\(other) didn't go on")
         flip(last); XCTAssertFalse(on(last), "\(last) didn't go off")
-        app.steppers.firstMatch.buttons.element(boundBy: 0).tap()
+        // The widget previews push this row below the initial Form viewport.
+        let decrease = app.steppers.firstMatch.buttons.element(boundBy: 0)
+        reach(decrease)
+        sees(decrease, "Dumbbell weight control")
+        decrease.tap()
         sees(like("Heaviest dumbbell: 9 lb"), "9 lb")
         reach(app.switches["Vibration"])
         for name in ["Sounds", "Vibration"] { let was = on(name); flip(name); XCTAssertNotEqual(on(name), was, name) }
